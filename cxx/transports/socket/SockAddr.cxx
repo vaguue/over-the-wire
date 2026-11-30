@@ -1,5 +1,8 @@
 #include "SockAddr.h"
 
+#include <cstddef>
+#include <cstring>
+
 namespace OverTheWire::Transports::Socket {
 
 Napi::Object SockAddr::Init(Napi::Env env, Napi::Object exports) {
@@ -44,11 +47,27 @@ SockAddr::SockAddr(const Napi::CallbackInfo& info) : Napi::ObjectWrap<SockAddr>{
         sockaddr_in6* cAddr = (sockaddr_in6*)addr->first.get();
         port = ntohs(cAddr->sin6_port);
       }
+      else {
+        const uint8_t* bytes = reinterpret_cast<const uint8_t*>(addr->first.get());
+        size_t length = addr->second < sizeof(sockaddr_storage) ? addr->second : sizeof(sockaddr_storage);
+        raw.assign(bytes, bytes + length);
+        return;
+      }
       ip_name(addr->first.get(), name, INET6_ADDRSTRLEN);
       ip = std::string{name};
       return;
     }
     Napi::Object obj = info[0].As<Napi::Object>();
+    if (obj.Has("raw")) {
+      js_buffer_t bytes = obj.Get("raw").As<js_buffer_t>();
+      if (bytes.Length() < offsetof(sockaddr, sa_data) || bytes.Length() > sizeof(sockaddr_storage)) {
+        Napi::Error::New(info.Env(), "A raw address is a whole sockaddr, family first, at most sizeof(sockaddr_storage) bytes").ThrowAsJavaScriptException();
+        return;
+      }
+      raw.assign(bytes.Data(), bytes.Data() + bytes.Length());
+      domain = reinterpret_cast<const sockaddr*>(raw.data())->sa_family;
+      return;
+    }
     if (obj.Has("ip")) {
       ip = obj.Get("ip").As<Napi::String>().Utf8Value();
     }
@@ -63,9 +82,20 @@ SockAddr::SockAddr(const Napi::CallbackInfo& info) : Napi::ObjectWrap<SockAddr>{
 
 SockAddr::~SockAddr() { }
 
+bool SockAddr::isRaw() const {
+  return raw.size() > 0;
+}
+
 std::pair<std::string, addr_t> SockAddr::addr() {
   auto res = std::make_pair(sockaddr_ptr_t{(sockaddr*)nullptr}, size_t{});
   std::string err = "";
+  if (isRaw()) {
+    sockaddr_storage* copy = new sockaddr_storage{};
+    std::memcpy(copy, raw.data(), raw.size());
+    res.first = sockaddr_ptr_t{(sockaddr*)copy};
+    res.second = raw.size();
+    return std::make_pair(err, std::move(res));
+  }
   do {
     if (port < 0) {
       err = "Invalid port";
@@ -152,15 +182,20 @@ Napi::Value SockAddr::toBuffer(const Napi::CallbackInfo& info) {
   sockaddr_ptr_t target;
   size_t size;
   std::forward_as_tuple(err, std::tie(target, size)) = addr();
-  return js_buffer_t::NewOrCopy(info.Env(), (uint8_t*)target.release(), size, [](Napi::Env env, uint8_t* data) { 
-    DEBUG_OUTPUT("Deleting SockAddr buffer");
-    delete data; 
-  });
+  if (err.size() > 0) {
+    Napi::Error::New(info.Env(), err).ThrowAsJavaScriptException();
+    return info.Env().Undefined();
+  }
+  return js_buffer_t::Copy(info.Env(), reinterpret_cast<const uint8_t*>(target.get()), size);
 }
 
 Napi::Value SockAddr::toHuman(const Napi::CallbackInfo& info) {
   std::stringstream ss;
   Napi::Env env = info.Env();
+  if (isRaw()) {
+    ss << "<SockAddr | family " << domain << ", " << raw.size() << " bytes>";
+    return Napi::String::New(env, ss.str());
+  }
   bool ok = genName(env, false);
   if (!ok) {
     ss << "<SockAddr | " << "invalid" << ">";

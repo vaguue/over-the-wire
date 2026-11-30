@@ -229,12 +229,10 @@ test('what the system cannot do with Bluetooth is a rejection with a reason', as
   });
 
   assert.equal(onLinux.supports('capture'), true);
-  assert.equal(onLinux.supports('send'), false);
 
   await onLinux.capture(onLinux.filter().att());
 
   assert.deepEqual(opened, [{ iface: 'bluetooth2' }]);
-  await assert.rejects(Promise.resolve(onLinux.send(new Packet({ buffer: WRITE_REQUEST, iface: H4 }))), { code: 'ENOTSUPPORTED', message: /HCI socket/ });
 
   const withoutAdapter = otw({
     iface: 'bluetooth0',
@@ -252,8 +250,11 @@ test('what the system cannot do with Bluetooth is a rejection with a reason', as
   const onWindows = otw({ iface: 'bluetooth0', system: { platform: 'win32' } });
 
   assert.equal(onMac.supports('capture'), false);
+  assert.equal(onMac.supports('send'), false);
+  assert.equal(onWindows.supports('send'), false);
   await assert.rejects(onMac.capture(), { code: 'ENOTSUPPORTED', message: /PacketLogger/ });
   await assert.rejects(onWindows.capture(), { code: 'ENOTSUPPORTED', message: /Npcap/ });
+  await assert.rejects(Promise.resolve(onWindows.send(new Packet({ buffer: WRITE_REQUEST, iface: H4 }))), { code: 'ENOTSUPPORTED', message: /HCI sockets/ });
 });
 
 test('a Bluetooth capture file is written and read back', async () => {

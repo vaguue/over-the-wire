@@ -48,14 +48,16 @@ test('arguments before the first positional belong to otw, the rest to the scrip
   await main(['docs', 'icmp'], handlers);
   await main(['docs'], handlers);
   await main(['ports'], handlers);
+  await main(['-i', 'hci0', 'docs', 'socket'], handlers);
 
   assert.deepEqual(handlers.calls, [
     ['script', { iface: 'en0', file: 'script.js', scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
     ['shell', { iface: 'eth0' }],
     ['shell', { iface: null }],
-    ['docs', { protocol: 'icmp' }],
-    ['docs', { protocol: undefined }],
+    ['docs', { protocol: 'icmp', iface: null }],
+    ['docs', { protocol: undefined, iface: null }],
     ['ports'],
+    ['docs', { protocol: 'socket', iface: 'hci0' }],
   ]);
 
   await assert.rejects(main(['--nope'], handlers), { code: 'EUSAGE' });
@@ -98,6 +100,17 @@ test('docs for socket list what the wire offers and what this system lacks', () 
   assert.match(page, /\.timeToLive\(value\)\s+IPPROTO_IP \/ IP_TTL, IPPROTO_IPV6 \/ IPV6_UNICAST_HOPS/);
   assert.ok(page.includes('socket.unsupported'));
   assert.ok(renderDocs().includes('otw docs socket'));
+});
+
+test('docs for socket describe the sockets of the wire the interface gives', () => {
+  const page = renderDocs('socket', { iface: 'hci0' });
+
+  assert.match(page, /Sockets of the Bluetooth adapter hci0/);
+  assert.match(page, /describe\s+wire\.socket\(\)\.raw\(\)\.hci\(\)/);
+  assert.match(page, /\.l2cap\(\)\s+BTPROTO_L2CAP/);
+  assert.match(page, /\.filter\(value\)\s+SOL_HCI \/ HCI_FILTER/);
+  assert.match(page, /\.bind\(address\)\s+local \{ adapter, channel \} for hci/);
+  assert.ok(!page.includes('.inet()'));
 });
 
 test('otw docs and otw --version work as a command', () => {
