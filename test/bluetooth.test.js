@@ -150,6 +150,40 @@ test('the operations GATT is made of', () => {
   assert.equal(mtu.mtu, 247);
 });
 
+test('the Bluetooth layers are struct layers, built from their fields', () => {
+  const byGroup = new Packet({ iface: H4 }).hci().hcicommand({ ogf: hcicommand.OGF_LE_CONTROLLER, ocf: 0x000c, parameters: [1, 0] });
+  const event = new Packet({ iface: H4 }).hci().hcievent({ parameters: hex('01 0c 20 00') });
+  const read = new Packet({ iface: H4 }).hci().acl({ handle: 0x40 }).l2cap().att({ handle: 0x03 });
+
+  assert.deepEqual(byGroup.buffer, hex('01 0c 20 02 01 00'));
+  assert.deepEqual(event.buffer, hex('04 0e 04 01 0c 20 00'));
+  assert.deepEqual(read.buffer, hex('02 40 00 07 00 03 00 04 00 0a 03 00'));
+
+  assert.deepEqual(byGroup.layers.HCICommand.toObject(), {
+    opcode: hcicommand.LE_SET_SCAN_ENABLE,
+    parameterLength: 2,
+    opcodeName: 'LE_SET_SCAN_ENABLE',
+    ogf: hcicommand.OGF_LE_CONTROLLER,
+    ocf: 0x000c,
+    parameters: hex('01 00'),
+  });
+  assert.deepEqual(event.layers.HCIEvent.toObject(), {
+    code: hcievent.COMMAND_COMPLETE,
+    parameterLength: 4,
+    codeName: 'COMMAND_COMPLETE',
+    parameters: hex('01 0c 20 00'),
+    allowedCommandPackets: 1,
+    commandOpcode: hcicommand.LE_SET_SCAN_ENABLE,
+    returnParameters: hex('00'),
+    complete: true,
+  });
+  assert.deepEqual(read.layers.ATT.toObject(), { opcode: att.READ_REQUEST, opcodeName: 'READ_REQUEST', handle: 0x03, complete: true });
+
+  for (const layer of [byGroup.layers.HCICommand, event.layers.HCIEvent, read.layers.ATT]) {
+    assert.equal(typeof layer.config.fields, 'object');
+  }
+});
+
 test('a continuation fragment and other channels stay payloads', () => {
   const continuation = new Packet({ buffer: hex('02 40 10 03 00 aa bb cc'), iface: H4 });
   const securityManager = new Packet({ buffer: hex('02 40 20 06 00 02 00 06 00 01 02'), iface: H4 });
