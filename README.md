@@ -31,13 +31,14 @@ npm install over-the-wire --save
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
 
 - [`ping`](./recipes/ping.md)
-- [Path MTU with a raw socket (`tracepath`)](./recipes/path-mtu.md)
 - [`traceroute`](./recipes/traceroute.md)
 - [`dig`](./recipes/dig.md)
 - [`arping`](./recipes/arping.md)
 - [`tcpdump`](./recipes/tcpdump.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
 - [`netstat -tulpn`](./recipes/netstat.md)
+- [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
+- [Read a characteristic of a Bluetooth Low Energy device (`gatttool`)](./recipes/bluetooth-gatt.md)
 - [Did my handshake get an answer?](./recipes/handshake-answered.md)
 - [Send a packet and wait for the reply](./recipes/send-and-wait.md)
 - [Capture traffic into a pcapng file](./recipes/capture-to-file.md)
@@ -186,7 +187,7 @@ if (description.supports()) {
 }
 ```
 
-- The wire decides what can be described: an IP wire offers `inet()`, `inet6()`, `raw()`, `dgram()`, the protocols (`icmp()`, `icmpv6()`, `udp()`, `tcp()`, `gre()`, `rawIp()`, or `protocol(number)`), the options (`broadcast()`, `reuseAddress()`, `timeToLive(64)`, `headerIncluded()`, `dontFragment()`, ...) and the descriptor flags (`blocking()`, `closeOnExec()`).
+- The wire decides what can be described: a [Bluetooth wire](#bluetooth) offers `hci()` and `l2cap()`, an IP wire offers `inet()`, `inet6()`, `raw()`, `dgram()`, the protocols (`icmp()`, `icmpv6()`, `udp()`, `tcp()`, `gre()`, `rawIp()`, or `protocol(number)`), the options (`broadcast()`, `reuseAddress()`, `timeToLive(64)`, `headerIncluded()`, `dontFragment()`, ...) and the descriptor flags (`blocking()`, `closeOnExec()`).
 - What can be opened is not a table in the library, the wire asks the system: `description.supports()` tries the described family, type and protocol for this process and remembers the answer, `description.availability()` adds the reason (`Operation not permitted` for a raw socket without root), `wire.socketSupport()` lists every combination. `otw docs socket` prints all of it.
 - The numbers are on the wire, not imported: `wire.sockets.SOL_SOCKET`, `wire.sockets.IPPROTO_ICMP`. `.option(level, name, value)` sets anything that has no name, `socket.socket.fcntl(command, value)` any other descriptor flag.
 - An option the system does not have or refuses never throws. The socket opens without it and `socket.unsupported` says which and why: `[{ option: 'reusePort', reason: 'SO_REUSEPORT is not defined on win32' }]`. An option spelled differently per system, like `dontFragment()`, uses the spelling the system has.
@@ -206,6 +207,40 @@ wire.filter().icmp({ type: [icmp.ECHO_REPLY, icmp.TIME_EXCEEDED] });
 wire.packet().ipv4({ dst }).udp({ src: 40000, dst: dns.PORT }).dns({ questions: [{ name, type: dns.TYPE_A }] });
 wire.packet().ethernet({ dst: ethernet.BROADCAST }).arp({ opcode: arp.WHO_HAS, protocolDst: dst });
 ```
+
+### Bluetooth
+
+`otw('bluetooth0')` is a wire for a Bluetooth adapter, named by its capture interface the way `otw('en0')` names an Ethernet one (`otw('hci0')` is accepted as the same adapter, `bluetooth1`/`hci1` for the next). Its packets start at HCI, the interface between a host and its controller:
+
+```javascript
+import otw, { att, hcievent } from 'over-the-wire';
+
+const wire = otw('bluetooth0');
+
+const write = await wire.packet()
+  .hci()
+  .acl({ handle: 0x40 })
+  .l2cap()
+  .att({ opcode: att.WRITE_REQUEST, handle: 0x25, value: Buffer.from([1]) });
+
+const notifications = wire.filter().att({ opcode: att.HANDLE_VALUE_NOTIFICATION });
+```
+
+- Layers: `HCI` (with `HCIDirection` in front in Linux captures), `HCICommand`, `HCIEvent`, `ACL`, `L2CAP`, `ATT`. An `HCIEvent` that reports advertising has `advertisingReports`: address, signal strength, name and raw data of every device heard.
+- Capture files with Bluetooth link types are read and written everywhere.
+- Its sockets are Bluetooth sockets, on Linux. `wire.socket().raw().hci()` is the adapter itself: commands are written to it, every event of the controller is read from it. `wire.socket().seqpacket().l2cap().connect({ address, cid: l2cap.CID_ATT })` is a connection to a device, made by the system, that carries ATT. Both are bound to the adapter of the wire.
+- `wire.send(packet)` writes to the adapter through an HCI socket, so `.expect()` gets the answer of the controller:
+
+```javascript
+const scan = wire.packet().hci().hcicommand({ opcode: hcicommand.LE_SET_SCAN_ENABLE, parameters: [1, 0] });
+const started = await wire.send(scan).expect(wire.filter().hcievent({ commandOpcode: hcicommand.LE_SET_SCAN_ENABLE }));
+
+const device = await wire.socket().seqpacket().l2cap().connect({ address: '00:aa:01:01:00:01', cid: l2cap.CID_ATT });
+device.write(wire.packet().att({ opcode: att.READ_REQUEST, handle: 0x03 }));
+const value = (await device.expect(wire.filter().att({ opcode: att.READ_RESPONSE }))).layers.ATT.value;
+```
+
+- What the system allows differs, and the wire says so instead of failing in a strange way: `wire.supports('capture')`, `wire.supports('send')`, and a rejection with code `ENOTSUPPORTED` and the reason. Capture (`bluetooth0`) and sockets work on Linux; capture rejects with `ENODEVICE` when there is no adapter. macOS and Windows give applications no access to HCI and have no such sockets. `otw -i hci0 docs socket` prints what this system has.
 
 `otw docs` lists the protocols, `otw docs icmp` prints the fields and constants of one.
 

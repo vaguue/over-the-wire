@@ -2,9 +2,6 @@
   "ping": {
     "title": "ping"
   },
-  "path-mtu": {
-    "title": "Path MTU with a raw socket (tracepath)"
-  },
   "traceroute": {
     "title": "traceroute"
   },
@@ -22,6 +19,12 @@
   },
   "netstat": {
     "title": "netstat -tulpn"
+  },
+  "bluetooth-advertisers": {
+    "title": "Bluetooth Low Energy devices advertising nearby"
+  },
+  "bluetooth-gatt": {
+    "title": "Read a characteristic of a Bluetooth Low Energy device (gatttool)"
   },
   "handshake-answered": {
     "title": "Did my handshake get an answer?"

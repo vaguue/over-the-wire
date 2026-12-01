@@ -1,5 +1,9 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import socketModule from '#lib/socket';
 const { Socket, SockAddr, AF_INET, SOCK_DGRAM } = socketModule;
@@ -64,11 +68,11 @@ test('UDP sockets over loopback', async () => {
   assert.doesNotThrow(() => client.close());
 });
 
-test('Socket write needs a destination unless connected', () => {
+test('a write without a destination is left to the system, which refuses it for a socket that needs one', () => {
   const socket = new Socket(AF_INET, SOCK_DGRAM, 0);
 
   try {
-    assert.throws(() => socket.write(Buffer.from('x')), /SockAddr/);
+    assert.throws(() => socket.write(Buffer.from('x')), /Destination address required/);
     assert.throws(() => socket.write('not a buffer', new SockAddr({ ip: LOOPBACK, port: firstPort })), /Buffer/);
   }
   finally {
@@ -168,4 +172,154 @@ test('Packets that start at the IP header', () => {
 
   assert.deepEqual(Object.keys(fromRawSocket.layers), ['IPv4', 'UDP']);
   assert.equal(fromRawSocket.layers.IPv4.dst, '10.0.0.2');
+});
+
+test('a stream socket connects without blocking and says when it is established', async () => {
+  const received = [];
+
+  const server = net.createServer((connection) => {
+    connection.on('data', chunk => received.push(chunk));
+  });
+
+  await new Promise((resolve) => {
+    server.listen(0, LOOPBACK, resolve);
+  });
+
+  const client = new SocketStream({ domain: AF_INET, type: socketModule.SOCK_STREAM });
+
+  try {
+    client.connect({ ip: LOOPBACK, port: server.address().port });
+
+    assert.equal(await client.established, client);
+
+    await new Promise((resolve, reject) => {
+      client.write(Buffer.from('hello'), (err) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+
+        resolve();
+      });
+    });
+
+    for (let attempt = 0; attempt < 100 && received.length === 0; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+
+    assert.equal(Buffer.concat(received).toString(), 'hello');
+  }
+  finally {
+    client.destroy();
+    server.close();
+  }
+});
+
+test('a connection the peer refuses rejects with the reason of the system', async () => {
+  const server = net.createServer();
+
+  await new Promise((resolve) => {
+    server.listen(0, LOOPBACK, resolve);
+  });
+
+  const { port } = server.address();
+
+  await new Promise((resolve) => {
+    server.close(resolve);
+  });
+
+  const client = new SocketStream({ domain: AF_INET, type: socketModule.SOCK_STREAM });
+
+  const connecting = async () => {
+    client.connect({ ip: LOOPBACK, port });
+    await client.established;
+  };
+
+  try {
+    await assert.rejects(connecting(), /Connection refused/);
+  }
+  finally {
+    client.destroy();
+  }
+});
+
+test('an address the library has no shape for is a whole sockaddr in bytes', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'otw-'));
+
+  const familyAndPath = (file) => {
+    const header = Buffer.alloc(2);
+
+    if (process.platform === 'darwin') {
+      header[0] = header.length + file.length + 1;
+      header[1] = socketModule.AF_UNIX;
+    }
+    else {
+      new Uint16Array(header.buffer, header.byteOffset, 1)[0] = socketModule.AF_UNIX;
+    }
+
+    return Buffer.concat([header, Buffer.from(`${file}\0`)]);
+  };
+
+  const unixAddressing = {
+    destinationRequired: true,
+    encode: file => new SockAddr({ raw: familyAndPath(file) }),
+    decode: (address) => {
+      const raw = address.toBuffer();
+      const end = raw.indexOf(0, 2);
+      return raw.subarray(2, end === -1 ? raw.length : end).toString();
+    },
+  };
+
+  const serverPath = path.join(directory, 'server');
+  const clientPath = path.join(directory, 'client');
+
+  const address = new SockAddr({ raw: familyAndPath(serverPath) });
+
+  assert.equal(address.domain, socketModule.AF_UNIX);
+  assert.deepEqual(address.toBuffer(), familyAndPath(serverPath));
+  assert.throws(() => new SockAddr({ raw: Buffer.alloc(1) }), /whole sockaddr/);
+
+  const server = new SocketStream({ domain: socketModule.AF_UNIX, type: SOCK_DGRAM, addressing: unixAddressing, bind: serverPath });
+  const client = new SocketStream({ domain: socketModule.AF_UNIX, type: SOCK_DGRAM, addressing: unixAddressing, bind: clientPath, to: serverPath });
+
+  try {
+    const request = server.expect(() => true, { timeout: 2000 });
+    client.write(Buffer.from('ping'));
+
+    const packet = await request;
+
+    assert.equal(packet.buffer.toString(), 'ping');
+    assert.equal(packet.peer, clientPath);
+
+    const reply = client.expect(() => true, { timeout: 2000 });
+    server.write({ data: Buffer.from('pong'), to: packet.peer });
+
+    assert.equal((await reply).buffer.toString(), 'pong');
+  }
+  finally {
+    server.destroy();
+    client.destroy();
+    fs.rmSync(directory, { recursive: true });
+  }
+});
+
+test('what a socket delivers can start at a layer of its own', async () => {
+  const delivered = new SocketStream({ domain: AF_INET, type: SOCK_DGRAM, delivers: { linktype: LinkLayerType.LINKTYPE_USER0, startsAt: 'ICMP' }, bind: { ip: LOOPBACK, port: firstPort + 40 } });
+  const sender = new SocketStream({ domain: AF_INET, type: SOCK_DGRAM, to: { ip: LOOPBACK, port: firstPort + 40 } });
+
+  try {
+    const arrived = delivered.expect(() => true, { timeout: 2000 });
+    sender.write(new Packet({ iface: { linktype: LinkLayerType.LINKTYPE_USER0 } }).icmp({ type: 8, id: 7, sequence: 9 }));
+
+    const packet = await arrived;
+
+    const echo = packet.layers.ICMP.toObject();
+
+    assert.equal(echo.id, 7);
+    assert.equal(echo.sequence, 9);
+  }
+  finally {
+    delivered.destroy();
+    sender.destroy();
+  }
 });
