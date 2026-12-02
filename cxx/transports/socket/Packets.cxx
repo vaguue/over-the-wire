@@ -28,11 +28,10 @@ bool Packets::add(uint8_t* buf, size_t size, SockAddr* target) {
   sockaddr* addrRaw = nullptr;
   size_t addrSize = 0;
 
-  if (!connected) {
-    if (target == nullptr) {
-      return false;
-    }
-
+  if (!connected && target == nullptr) {
+    addrs.push_back(addr_t{});
+  }
+  else if (!connected) {
     std::string err;
     addr_t addr;
     std::tie(err, addr) = target->addr();

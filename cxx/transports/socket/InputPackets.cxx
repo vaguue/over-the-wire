@@ -72,14 +72,14 @@ void InputPacketsIterator::read() {
   iovec->iov_len = parent.bufSize;
 
   memset(&h, 0, sizeof(h));
-  memset(peer.get(), 0, sizeof(*peer.get()));
+  memset(peer.get(), 0, sizeof(sockaddr_storage));
   h.msg_name = peer.get();
   h.msg_namelen = sizeof(sockaddr_storage);
   h.msg_iov = iovec.get();
   h.msg_iovlen = 1;
 
   do {
-    nread = recvmsg(parent.fd, &h, 0);
+    nread = recvmsg(parent.fd, &h, MSG_DONTWAIT);
   } while (nread == -1 && errno == EINTR);
 
   if (nread == -1) {
@@ -91,8 +91,8 @@ void InputPacketsIterator::read() {
   }
   else {
     value.pData.pBuf = std::make_pair(std::move(buf), nread);
-    if (parent.queryAddr) {
-      value.pData.pAddr = std::make_pair(std::move(peer), sizeof(sockaddr_storage));
+    if (parent.queryAddr && h.msg_namelen > 0) {
+      value.pData.pAddr = std::make_pair(std::move(peer), static_cast<size_t>(h.msg_namelen));
     }
   }
 #endif
