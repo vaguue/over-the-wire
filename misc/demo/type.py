@@ -20,11 +20,11 @@ ANSWER_TIMEOUT = 20
 SESSION = [
     (SHELL_PROMPT, 'otw'),
     (OTW_PROMPT, "p = wire.p.ipv4({ dst: 'github.com' }).icmp()"),
-    (OTW_PROMPT, 'r = wire.s(p).ex()'),
+    (OTW_PROMPT, 'r = wire.w(p).ex()'),
     (OTW_PROMPT, 'r.ipv4.src'),
     (OTW_PROMPT, 'r.icmp.typeName'),
     (OTW_PROMPT, "syn = wire.p.ipv4({ dst: 'github.com' }).tcp({ src: 40123, dst: tcp.PORT_HTTPS, flags: { syn: 1 } })"),
-    (OTW_PROMPT, 'wire.s(syn).ex()'),
+    (OTW_PROMPT, 'wire.w(syn).ex()'),
     (OTW_PROMPT, '_.tcp.flags'),
     (OTW_PROMPT, 'wire.f.icmp({ type: icmp.ECHO_REPLY })'),
     (OTW_PROMPT, '.exit'),

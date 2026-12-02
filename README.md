@@ -13,14 +13,14 @@ Packets from JavaScript: describe one, send it, read the answer.
 $ sudo otw
 otw> p = wire.p.ipv4({ dst: 'github.com' }).icmp()
 <Packet eth0 | 50 bytes | Ethernet 8e:72:8c:0e:83:21 > 2a:f8:9a:39:49:72 / IPv4 172.17.0.3 > 4.158.254.48 / ICMP>
-otw> r = wire.s(p).ex()
+otw> r = wire.w(p).ex()
 <Packet eth0 | 50 bytes | Ethernet 2a:f8:9a:39:49:72 > 8e:72:8c:0e:83:21 / IPv4 4.158.254.48 > 172.17.0.3 / ICMP>
 otw> r.ipv4.src
 '4.158.254.48'
 ```
 
 1. `wire.p` starts a packet. Only what matters is written: the destination and the kind of message. The shell awaits the description, so the name is looked up, the route is found, and the addresses and the Ethernet layer are filled in the way the host would send it.
-2. `wire.s(p)` sends it and `.ex()` waits for the answer to it: here the echo reply with the same identifier and sequence number.
+2. `wire.w(p)` sends it and `.ex()` waits for the answer to it: here the echo reply with the same identifier and sequence number.
 3. The answer is a packet too, read layer by lowercase layer: `r.ipv4`, `r.icmp`.
 
 A ping of your own in a few lines — one echo request a second, each answer timed, the Node.js way:
@@ -316,7 +316,7 @@ otw ports                        list the ports this machine listens on and the 
 
 In the shell and in a script run through `otw`, `wire` and the protocol namespaces are global, and `import ... from 'over-the-wire'` resolves to the installed package, so the recipes run unchanged with `otw ping.js 8.8.8.8`.
 
-The shell awaits what you type: a packet description is resolved and printed, a send is delivered. A plain assignment keeps the settled value, so after `r = wire.s(p).ex()` the name `r` is the answer, not a promise. Packets print as a one-line summary, layers as their fields:
+The shell awaits what you type: a packet description is resolved and printed, a send is delivered. A plain assignment keeps the settled value, so after `r = wire.w(p).ex()` the name `r` is the answer, not a promise. Packets print as a one-line summary, layers as their fields:
 
 ```
 otw> r.ethernet
