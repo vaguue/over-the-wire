@@ -17,7 +17,9 @@
 ## System Requirements
 - Libpcap/WinPcap/Npcap library installed (if Wireshark is installed on your system, you are good to go)
 - Node.js 18 or higher. The package is an ES module: use `import`. `require('over-the-wire')` works on Node.js versions that can load ES modules through `require` (20.19+, 22.12+) and returns the module namespace, so the callable is `require('over-the-wire').default`.
-- C++ compiler, if there are no prebuilt bindings for your system
+- C++ compiler and CMake, if there are no prebuilt bindings for your system
+
+Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and arm64), macOS 11 or newer (arm64 and x64) and Windows (x64). One binary serves every supported Node.js version. The Linux binaries carry their own libpcap, so nothing has to be installed next to them. When a prebuilt binary is missing or does not load, the install step says why and builds from source. `OVER_THE_WIRE_PREBUILDS` points the install step at a mirror of the release assets.
 
 ## Installation
 
@@ -35,6 +37,9 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`tcpdump`](./recipes/tcpdump.md)
 - [Watch HTTP requests and responses](./recipes/http.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
+- [`netstat -tulpn`](./recipes/netstat.md)
+- [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
+- [Read a characteristic of a Bluetooth Low Energy device (`gatttool`)](./recipes/bluetooth-gatt.md)
 - [Did my handshake get an answer?](./recipes/handshake-answered.md)
 - [Send a packet and wait for the reply](./recipes/send-and-wait.md)
 - [Capture traffic into a pcapng file](./recipes/capture-to-file.md)
@@ -169,6 +174,28 @@ const reply = await wire
 
 `wire.close()` closes the devices opened by `send`.
 
+### Sockets
+
+`wire.socket()` describes a socket the same way `wire.packet()` describes a packet, and opens it when awaited. The system keeps the lower layers: it routes, fills in the IP header and delivers only what is addressed to the socket.
+
+```javascript
+const description = wire.socket().inet().raw().icmp().dontFragment().timeToLive(3).to({ ip: '8.8.8.8' });
+
+if (description.supports()) {
+  const socket = await description;
+  socket.write(wire.packet().icmp({ type: icmp.ECHO_REQUEST, id: 1, sequence: 1 }));
+  const answer = await socket.expect(() => true, { timeout: 1000 });
+}
+```
+
+- The wire decides what can be described: a [Bluetooth wire](#bluetooth) offers `hci()` and `l2cap()`, an IP wire offers `inet()`, `inet6()`, `raw()`, `dgram()`, the protocols (`icmp()`, `icmpv6()`, `udp()`, `tcp()`, `gre()`, `rawIp()`, or `protocol(number)`), the options (`broadcast()`, `reuseAddress()`, `timeToLive(64)`, `headerIncluded()`, `dontFragment()`, ...) and the descriptor flags (`blocking()`, `closeOnExec()`).
+- What can be opened is not a table in the library, the wire asks the system: `description.supports()` tries the described family, type and protocol for this process and remembers the answer, `description.availability()` adds the reason (`Operation not permitted` for a raw socket without root), `wire.socketSupport()` lists every combination. `otw docs socket` prints all of it.
+- The numbers are on the wire, not imported: `wire.sockets.SOL_SOCKET`, `wire.sockets.IPPROTO_ICMP`. `.option(level, name, value)` sets anything that has no name, `socket.socket.fcntl(command, value)` any other descriptor flag.
+- An option the system does not have or refuses never throws. The socket opens without it and `socket.unsupported` says which and why: `[{ option: 'reusePort', reason: 'SO_REUSEPORT is not defined on win32' }]`. An option spelled differently per system, like `dontFragment()`, uses the spelling the system has.
+- A socket that cannot exist at all rejects with a `code`: `ENOTSUPPORTED` when the system has no such family, type or protocol, `ESOCKET` when the system refuses to open it.
+- `otw({ iface: 'en0' }).socket()` binds the socket to that interface where the system allows it.
+- The result is a `SocketStream`: a duplex stream of packets with `expect`, `bind`, `connect`. `wire.close()` closes the sockets the wire opened.
+
 ### Protocol constants
 
 Every protocol has a lowercase namespace with the numbers its fields take, so a script never has to declare them:
@@ -204,11 +231,45 @@ await fetch('http://example.com/');
 - `wire.filter().http({ status: { gte: 500 } })` matches in the process.
 - `.http({ method, path, headers, body })` after `.tcp()` builds a request, `.http({ status, headers, body })` a response. `Content-Length` and the reason phrase are filled in.
 
+### Bluetooth
+
+`otw('bluetooth0')` is a wire for a Bluetooth adapter, named by its capture interface the way `otw('en0')` names an Ethernet one (`otw('hci0')` is accepted as the same adapter, `bluetooth1`/`hci1` for the next). Its packets start at HCI, the interface between a host and its controller:
+
+```javascript
+import otw, { att, hcievent } from 'over-the-wire';
+
+const wire = otw('bluetooth0');
+
+const write = await wire.packet()
+  .hci()
+  .acl({ handle: 0x40 })
+  .l2cap()
+  .att({ opcode: att.WRITE_REQUEST, handle: 0x25, value: Buffer.from([1]) });
+
+const notifications = wire.filter().att({ opcode: att.HANDLE_VALUE_NOTIFICATION });
+```
+
+- Layers: `HCI` (with `HCIDirection` in front in Linux captures), `HCICommand`, `HCIEvent`, `ACL`, `L2CAP`, `ATT`. An `HCIEvent` that reports advertising has `advertisingReports`: address, signal strength, name and raw data of every device heard.
+- Capture files with Bluetooth link types are read and written everywhere.
+- Its sockets are Bluetooth sockets, on Linux. `wire.socket().raw().hci()` is the adapter itself: commands are written to it, every event of the controller is read from it. `wire.socket().seqpacket().l2cap().connect({ address, cid: l2cap.CID_ATT })` is a connection to a device, made by the system, that carries ATT. Both are bound to the adapter of the wire.
+- `wire.send(packet)` writes to the adapter through an HCI socket, so `.expect()` gets the answer of the controller:
+
+```javascript
+const scan = wire.packet().hci().hcicommand({ opcode: hcicommand.LE_SET_SCAN_ENABLE, parameters: [1, 0] });
+const started = await wire.send(scan).expect(wire.filter().hcievent({ commandOpcode: hcicommand.LE_SET_SCAN_ENABLE }));
+
+const device = await wire.socket().seqpacket().l2cap().connect({ address: '00:aa:01:01:00:01', cid: l2cap.CID_ATT });
+device.write(wire.packet().att({ opcode: att.READ_REQUEST, handle: 0x03 }));
+const value = (await device.expect(wire.filter().att({ opcode: att.READ_RESPONSE }))).layers.ATT.value;
+```
+
+- What the system allows differs, and the wire says so instead of failing in a strange way: `wire.supports('capture')`, `wire.supports('send')`, and a rejection with code `ENOTSUPPORTED` and the reason. Capture (`bluetooth0`) and sockets work on Linux; capture rejects with `ENODEVICE` when there is no adapter. macOS and Windows give applications no access to HCI and have no such sockets. `otw -i hci0 docs socket` prints what this system has.
+
 `otw docs` lists the protocols, `otw docs icmp` prints the fields and constants of one.
 
 Both come from the layer itself: the comments in its struct describe the protocol and its fields, and one `attach.docs(Layer, { constants })` call lists the constants. A layer added with `otw.registerLayer(MyLayer)` gets its namespace in `otw.protocols` and its `otw docs` page the same way.
 
-## The `otw` command
+## The `otw` command [IN DEVELOPMENT]
 
 The package installs a command called `otw`. Without a global install it runs as `npx over-the-wire`.
 
@@ -216,6 +277,7 @@ The package installs a command called `otw`. Without a global install it runs as
 otw [options]                    start the interactive shell
 otw [options] <file> [args...]   run a script
 otw docs [protocol]              describe a protocol: fields, constants, filter support
+otw ports                        list the ports this machine listens on and the processes behind them
 
 -i, --iface <name>               interface to use, otherwise chosen by the routing table
 ```
@@ -227,12 +289,14 @@ The shell awaits what you type: a packet description is resolved and printed, a 
 ```
 otw> wire.p.ipv4({ dst: '8.8.8.8' }).icmp()
 <Packet en0 | 50 bytes | Ethernet 5c:e9:1e:9d:fc:40 > 84:aa:9c:af:3f:71 / IPv4 192.168.1.36 > 8.8.8.8 / ICMP>
-otw> wire.s(_).ex(wire.f.icmp({ type: icmp.ECHO_REPLY }))
+otw> wire.w(_).ex(wire.f.icmp({ type: icmp.ECHO_REPLY }))
 <Packet en0 | 50 bytes | Ethernet 84:aa:9c:af:3f:71 > 5c:e9:1e:9d:fc:40 / IPv4 8.8.8.8 > 192.168.1.36 / ICMP>
 otw> .docs icmp
 ```
 
-Short names for typing: `wire.p` is `wire.packet()`, `wire.f` is `wire.filter()`, `wire.c()` is `wire.capture()`, `wire.s()` is `wire.send()`, and `.ex()` on a send is `.expect()`.
+`.ports` lists the ports this machine listens on, the same table as `otw ports`. In a script it is `await system.getOpenPorts()`, an array of `{ protocol, family, address, port, pid, process }`.
+
+Short names for typing: `wire.p` is `wire.packet()`, `wire.f` is `wire.filter()`, `wire.s` is `wire.socket()`, `wire.c()` is `wire.capture()`, `wire.w()` is `wire.send()`, and `.ex()` on a send is `.expect()`.
 
 ## Documentation
 

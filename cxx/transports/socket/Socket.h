@@ -28,9 +28,14 @@ namespace OverTheWire::Transports::Socket {
     void initSocket(Napi::Env);
     void pollStart();
     void handleIOEvent(int, int);
+    void emitIOEvent(int, int);
     void setFlag(int, bool);
     void close();
     bool getFlag(int);
+    bool connectIsInProgress();
+    int pendingError();
+    std::string describePollFailure(int);
+    bool settleConnect(Napi::Function&);
 
     bool processReq(Napi::Env&, const Napi::Value&&, const Napi::Object&&);
 
@@ -44,6 +49,8 @@ namespace OverTheWire::Transports::Socket {
     Napi::Value ioctl(const Napi::CallbackInfo&);
     Napi::Value toHuman(const Napi::CallbackInfo&);
 
+    Napi::Value fcntl(const Napi::CallbackInfo&);
+
     Napi::Value getBufferSize(const Napi::CallbackInfo&);
     void setBufferSize(const Napi::CallbackInfo&, const Napi::Value&);
 
@@ -53,6 +60,7 @@ namespace OverTheWire::Transports::Socket {
     void unrefForWrite();
 
     bool connected = false;
+    bool connecting = false;
     std::string boundTo = "";
     std::string connectedTo = "";
     int flags = 0;

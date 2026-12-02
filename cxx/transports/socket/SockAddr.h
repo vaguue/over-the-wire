@@ -2,6 +2,8 @@
 
 #include <uv.h>
 
+#include <vector>
+
 #include "common.h"
 #include "error/Error.h"
 
@@ -51,11 +53,14 @@ namespace OverTheWire::Transports::Socket {
     Napi::Value getDomain(const Napi::CallbackInfo&);
     void setDomain(const Napi::CallbackInfo&, const Napi::Value&);
 
+    bool isRaw() const;
+
     std::string ip;
     int port = 0;
     int domain = -1;
+    std::vector<uint8_t> raw;
 
-    char name[INET6_ADDRSTRLEN];
+    char name[INET6_ADDRSTRLEN] = "";
   };
 
 }
