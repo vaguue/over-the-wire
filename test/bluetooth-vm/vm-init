@@ -1,0 +1,17 @@
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t devtmpfs dev /dev
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mount $(blkid -L vmapp) /app
+ip link set lo up
+cd /app
+sh /app/vm/guest.sh
+echo "VM-EXIT $?"
+sync
+echo o > /proc/sysrq-trigger
+sleep 30
