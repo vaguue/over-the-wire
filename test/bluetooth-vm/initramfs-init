@@ -1,0 +1,8 @@
+#!/bin/busybox sh
+/bin/busybox mkdir -p /dev /proc /root
+/bin/busybox mount -t devtmpfs dev /dev
+/bin/busybox mount -t proc proc /proc
+/bin/busybox insmod /virtio_blk.ko
+/bin/busybox sleep 1
+/bin/busybox mount -t ext4 $(/bin/busybox findfs LABEL=vmroot) /root
+exec /bin/busybox switch_root /root /sbin/vm-init

@@ -44,7 +44,7 @@ A script run by the binary (or by `otw <file>` in general) is a function of the 
 function arping(wire, args) {
   const target = args[0];
   const request = wire.packet().ethernet().arp({ opcode: arp.WHO_HAS, protocolDst: target });
-  wire.s(request).ex(wire.f.arp({ opcode: arp.IS_AT, protocolSrc: target })).then(console.log);
+  wire.w(request).ex(wire.f.arp({ opcode: arp.IS_AT, protocolSrc: target })).then(console.log);
 }
 
 arping.options = { supported_os: ['linux', 'mac'] };

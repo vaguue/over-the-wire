@@ -17,6 +17,7 @@ Napi::Object Socket::Init(Napi::Env env, Napi::Object exports) {
     InstanceMethod<&Socket::setsockopt>("setsockopt", static_cast<napi_property_attributes>(napi_writable | napi_configurable)),
     InstanceMethod<&Socket::getsockopt>("getsockopt", static_cast<napi_property_attributes>(napi_writable | napi_configurable)),
     InstanceAccessor<&Socket::getBufferSize, &Socket::setBufferSize>("bufferSize"),
+    InstanceMethod<&Socket::fcntl>("fcntl", static_cast<napi_property_attributes>(napi_writable | napi_configurable)),
     //InstanceMethod<&Socket::ioctl>("ioctl", static_cast<napi_property_attributes>(napi_writable | napi_configurable)),
     InstanceMethod<&Socket::toHuman>(Napi::Symbol::For(env, "nodejs.util.inspect.custom"), static_cast<napi_property_attributes>(napi_writable | napi_configurable)),
     InstanceMethod<&Socket::close>("close", static_cast<napi_property_attributes>(napi_writable | napi_configurable)),
@@ -69,6 +70,31 @@ Socket::Socket(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Socket>{info},
   }
 
   initSocket(env);
+}
+
+Napi::Value Socket::fcntl(const Napi::CallbackInfo& info) {
+  checkLength(info, 1);
+  Napi::Env env = info.Env();
+#ifdef _WIN32
+  Napi::Error::New(env, "fcntl is not available on Windows").ThrowAsJavaScriptException();
+  return env.Undefined();
+#else
+  int command = info[0].As<Napi::Number>().Int32Value();
+  int argument = 0;
+
+  if (info.Length() > 1) {
+    argument = info[1].As<Napi::Number>().Int32Value();
+  }
+
+  int result = ::fcntl(pollfd, command, argument);
+
+  if (result < 0) {
+    Napi::Error::New(env, getSystemError()).ThrowAsJavaScriptException();
+    return env.Undefined();
+  }
+
+  return Napi::Number::New(env, result);
+#endif
 }
 
 void Socket::createSocket(Napi::Env env) {
@@ -154,11 +180,12 @@ Napi::Value Socket::connect(const Napi::CallbackInfo& info) {
   }
   int result = ::connect(pollfd, addr.first.get(), addr.second);
 
-  if (result < 0) {
+  if (result < 0 && !connectIsInProgress()) {
     Napi::Error::New(info.Env(), getSystemError()).ThrowAsJavaScriptException();
     return info.Env().Undefined();
   }
 
+  connecting = result < 0;
   connected = true;
   target->genName(info.Env(), false);
   connectedTo = std::string{target->name};
@@ -167,7 +194,76 @@ Napi::Value Socket::connect(const Napi::CallbackInfo& info) {
     connectedTo += ":";
     connectedTo += std::to_string(port);
   }
-  return info.Env().Undefined();
+
+  if (connecting) {
+    setFlag(UV_WRITABLE, true);
+    pollStart();
+    refForWrite();
+  }
+
+  return Napi::Boolean::New(info.Env(), !connecting);
+}
+
+bool Socket::connectIsInProgress() {
+#ifdef _WIN32
+  return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+  return errno == EINPROGRESS;
+#endif
+}
+
+int Socket::pendingError() {
+  int pending = 0;
+  SOCKET_LEN_TYPE length = sizeof(pending);
+  int result = ::getsockopt(pollfd, SOL_SOCKET, SO_ERROR, (SOCKET_OPT_TYPE)&pending, &length);
+
+  if (result < 0) {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+  }
+
+  return pending;
+}
+
+std::string Socket::describePollFailure(int status) {
+  int failure = pendingError();
+
+  if (failure == 0) {
+    return getLibuvError(status);
+  }
+
+#ifdef _WIN32
+  WSASetLastError(failure);
+#else
+  errno = failure;
+#endif
+  return getSystemError();
+}
+
+bool Socket::settleConnect(Napi::Function& emit) {
+  connecting = false;
+  int failure = pendingError();
+
+  if (failure != 0) {
+    connected = false;
+    connectedTo = "";
+    setFlag(UV_WRITABLE, false);
+    pollStart();
+    unrefForWrite();
+#ifdef _WIN32
+    WSASetLastError(failure);
+#else
+    errno = failure;
+#endif
+    emit.MakeCallback(Value(), { Napi::String::New(Env(), "error"), Napi::String::New(Env(), getSystemError()) }, nullptr);
+    return false;
+  }
+
+  emit.MakeCallback(Value(), { Napi::String::New(Env(), "connect") }, nullptr);
+  return true;
 }
 
 Napi::Value Socket::setsockopt(const Napi::CallbackInfo& info) {
@@ -279,11 +375,22 @@ Napi::Value Socket::toHuman(const Napi::CallbackInfo& info) {
 void Socket::handleIOEvent(int status, int revents) {
   Napi::HandleScope scope{Env()};
 
+  try {
+    emitIOEvent(status, revents);
+  }
+  catch (const Napi::Error& thrownByListener) {
+    napi_fatal_exception(Env(), thrownByListener.Value());
+  }
+}
+
+void Socket::emitIOEvent(int status, int revents) {
+
   Napi::Object self = this->Value().ToObject();
   Napi::Function emit = self.Get("emit").As<Napi::Function>();
 
   if (status < 0) {
-    emit.MakeCallback(Value(), { Napi::String::New(Env(), "error"), Napi::String::New(emit.Env(), getLibuvError(status)) }, nullptr);
+    connecting = false;
+    emit.MakeCallback(Value(), { Napi::String::New(Env(), "error"), Napi::String::New(emit.Env(), describePollFailure(status)) }, nullptr);
     return;
   }
 
@@ -315,6 +422,13 @@ void Socket::handleIOEvent(int status, int revents) {
       emit.MakeCallback(Value(), { Napi::String::New(Env(), "data"), buf, addr }, nullptr);
     }
   }
+  if ((revents & UV_WRITABLE) && connecting) {
+    bool established = settleConnect(emit);
+
+    if (!established || !pollWatcher.get()) {
+      return;
+    }
+  }
   if (revents & UV_WRITABLE) {
     DEBUG_OUTPUT("Writable");
     auto result = packets.send(pollfd);
@@ -342,12 +456,7 @@ void Socket::handleIOEvent(int status, int revents) {
 bool Socket::processReq(Napi::Env& env, const Napi::Value&& inputBuf, const Napi::Object&& inputAddr) {
   SockAddr* addr = nullptr;
 
-  if (!connected) {
-    if (!inputAddr.IsObject()) {
-      Napi::Error::New(env, "Expected a SockAddr as the destination").ThrowAsJavaScriptException();
-      return false;
-    }
-
+  if (!connected && inputAddr.IsObject()) {
     addr = Napi::ObjectWrap<SockAddr>::Unwrap(inputAddr);
 
     if (env.IsExceptionPending()) {
@@ -375,6 +484,12 @@ bool Socket::processReq(Napi::Env& env, const Napi::Value&& inputBuf, const Napi
 Napi::Value Socket::write(const Napi::CallbackInfo& info) {
   checkLength(info, 1);
   Napi::Env env = info.Env();
+
+  if (!pollWatcher.get()) {
+    Napi::Error::New(env, "Socket is closed").ThrowAsJavaScriptException();
+    return env.Undefined();
+  }
+
   if (info[0].IsArray()) {
     Napi::Array ar = info[0].As<Napi::Array>();
     size_t n = ar.Length();
@@ -399,7 +514,30 @@ Napi::Value Socket::write(const Napi::CallbackInfo& info) {
     }
   }
 
+  if (connecting) {
+    return Napi::Boolean::New(env, false);
+  }
+
   if (!getFlag(UV_WRITABLE)) {
+    SendStatus sentRightAway = packets.send(pollfd);
+
+    if (sentRightAway == SendStatus::ok) {
+      return Napi::Boolean::New(env, true);
+    }
+
+    if (sentRightAway == SendStatus::fail) {
+      std::string sendError = getSystemError();
+
+      if (packets.size() > 0) {
+        setFlag(UV_WRITABLE, true);
+        pollStart();
+        refForWrite();
+      }
+
+      Napi::Error::New(env, sendError).ThrowAsJavaScriptException();
+      return env.Undefined();
+    }
+
     setFlag(UV_WRITABLE, true);
     pollStart();
   }
@@ -407,7 +545,7 @@ Napi::Value Socket::write(const Napi::CallbackInfo& info) {
   refForWrite();
   DEBUG_OUTPUT((std::stringstream{} << "writeRefsCount is " << writeRefsCount).str());
 
-  return env.Undefined();
+  return Napi::Boolean::New(env, false);
 }
 
 void Socket::refForRead() {

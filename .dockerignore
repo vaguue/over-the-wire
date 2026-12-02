@@ -10,6 +10,7 @@ notes.txt
 out
 prebuilds
 scr.sh
+Dockerfile.glibc
 build-standalone
 libnode
 Dockerfile.standalone
