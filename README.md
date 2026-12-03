@@ -27,6 +27,16 @@ Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and
 npm install over-the-wire --save
 ```
 
+### Without Node.js
+
+`otw` also exists as a single binary with Node.js inside, for machines where installing Node.js is not an option:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.sh | sh
+```
+
+It is the same command with the same API: the shell, the script runner and `otw docs`. `import ... from 'over-the-wire'` resolves to what is inside the binary. `otw update`, or `.update` in the shell, replaces it with the latest release. Linux (glibc 2.28 or newer) and macOS, x64 and arm64. There is no Windows binary: Npcap cannot be redistributed inside one.
+
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
 
