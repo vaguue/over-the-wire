@@ -26,6 +26,9 @@
   "bluetooth-gatt": {
     "title": "Read a characteristic of a Bluetooth Low Energy device (gatttool)"
   },
+  "ssh": {
+    "title": "ssh: run a command on a server"
+  },
   "handshake-answered": {
     "title": "Did my handshake get an answer?"
   },
