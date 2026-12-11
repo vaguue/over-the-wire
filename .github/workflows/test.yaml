@@ -167,6 +167,13 @@ jobs:
       - name: ls
         run: ls -la standalone-release
 
+      - name: Keep the binary as an artifact of the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: otw-${{ matrix.os }}
+          path: standalone-release/
+          if-no-files-found: error
+
   standalone_macos:
     name: "Standalone binary, macOS"
     strategy:
@@ -205,6 +212,13 @@ jobs:
           mkdir standalone-release
           cp build-standalone/cmake/otw "standalone-release/otw-macos-$(node -p process.arch)"
         shell: bash
+
+      - name: Keep the binary as an artifact of the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: otw-${{ matrix.os }}
+          path: standalone-release/
+          if-no-files-found: error
 
   standalone_windows:
     name: "Standalone binary, Windows"
@@ -253,6 +267,13 @@ jobs:
           standalone-release/otw-windows-x64.exe --version
           standalone-release/otw-windows-x64.exe docs icmp | grep -q "icmp.ECHO_REQUEST"
         shell: bash
+
+      - name: Keep the binary as an artifact of the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: otw-windows-2022
+          path: standalone-release/
+          if-no-files-found: error
 
       - name: Install Npcap OEM
         env:
