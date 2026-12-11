@@ -7,6 +7,45 @@
 
 *The project is currently under active development.*
 
+Packets from JavaScript: describe one, send it, read the answer.
+
+```
+$ sudo otw
+otw> p = wire.p.ipv4({ dst: 'github.com' }).icmp()
+<Packet eth0 | 50 bytes | Ethernet 8e:72:8c:0e:83:21 > 2a:f8:9a:39:49:72 / IPv4 172.17.0.3 > 4.158.254.48 / ICMP>
+otw> r = wire.w(p).ex()
+<Packet eth0 | 50 bytes | Ethernet 2a:f8:9a:39:49:72 > 8e:72:8c:0e:83:21 / IPv4 4.158.254.48 > 172.17.0.3 / ICMP>
+otw> r.ipv4.src
+'4.158.254.48'
+```
+
+1. `wire.p` starts a packet. Only what matters is written: the destination and the kind of message. The shell awaits the description, so the name is looked up, the route is found, and the addresses and the Ethernet layer are filled in the way the host would send it.
+2. `wire.w(p)` sends it and `.ex()` waits for the answer to it: here the echo reply with the same identifier and sequence number.
+3. The answer is a packet too, read layer by lowercase layer: `r.ipv4`, `r.icmp`.
+
+A ping of your own in a few lines — one echo request a second, each answer timed, the Node.js way:
+
+```javascript
+import otw, { icmp } from 'over-the-wire';
+
+const wire = otw();
+const host = process.argv[2] ?? 'github.com';
+let sequence = 0;
+
+setInterval(async () => {
+  const sentAt = Date.now();
+  const reply = await wire
+    .send(wire.packet().ipv4({ dst: host }).icmp({ id: process.pid & 0xffff, sequence: ++sequence }))
+    .expect({ timeout: 1000 });
+
+  console.log(reply === null
+    ? `${host} seq=${sequence} timed out`
+    : `${host} seq=${sequence} ${Date.now() - sentAt} ms ttl=${reply.ipv4.timeToLive}`);
+}, 1000);
+```
+
+The session above is recorded in [`assets/demo.cast`](./assets/demo.cast): `asciinema play assets/demo.cast`.
+
 ## Overview
 `over-the-wire` is a Node.js packet manipulation library supporting:
 - Packet crafting and parsing
@@ -14,18 +53,39 @@
 - Parsing and serializing pcap and pcapng file formats
 - Creating custom non-TCP/UDP socket instances
 
-## System Requirements
-- Libpcap/WinPcap/Npcap library installed (if Wireshark is installed on your system, you are good to go)
-- Node.js 18 or higher. The package is an ES module: use `import`. `require('over-the-wire')` works on Node.js versions that can load ES modules through `require` (20.19+, 22.12+) and returns the module namespace, so the callable is `require('over-the-wire').default`.
-- C++ compiler and CMake, if there are no prebuilt bindings for your system
+## Getting started
 
-Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and arm64), macOS 11 or newer (arm64 and x64) and Windows (x64). One binary serves every supported Node.js version. The Linux binaries carry their own libpcap, so nothing has to be installed next to them. When a prebuilt binary is missing or does not load, the install step says why and builds from source. `OVER_THE_WIRE_PREBUILDS` points the install step at a mirror of the release assets.
+Two things are the same however over-the-wire is installed:
 
-## Installation
+- Capturing and sending need the privileges tcpdump needs: `sudo` on Linux and macOS, unless your user can already open capture devices, and a terminal started as administrator on Windows, unless Npcap was installed without that restriction.
+- There is nothing to set up: the interface, the gateway and the addresses are found on the host.
+
+### Node.js
+
+| | |
+|---|---|
+| Node.js | 18 or newer |
+| Linux | x64 or arm64, glibc 2.28 or newer, or musl. Nothing else: the prebuilt binding carries its own libpcap. |
+| macOS | 11 or newer, arm64 or x64. libpcap is part of the system. |
+| Windows | x64, with [Npcap](https://npcap.com) installed. Wireshark installs it. |
 
 ```bash
-npm install over-the-wire --save
+npm install over-the-wire
 ```
+
+The install step downloads a prebuilt binding for the system; one binary serves every supported Node.js version. When there is none, or it does not load, the step says why and builds from source, which takes a C++ compiler, CMake and the libpcap headers (`libpcap-dev` on Debian and Ubuntu, the Npcap SDK on Windows). `OVER_THE_WIRE_PREBUILDS` points the install step at a mirror of the release assets.
+
+`npm install --global over-the-wire` puts the `otw` command on the path; without that it runs as `npx over-the-wire`. To check the installation:
+
+```
+$ otw --version
+$ sudo otw
+otw> r = wire.w(wire.p.ipv4({ dst: 'github.com' }).icmp()).ex()
+```
+
+`otw --version` needs no privileges and tells that the binding loaded. The line in the shell sends one echo request and waits for its reply.
+
+The package is an ES module: use `import`. `require('over-the-wire')` works on Node.js versions that can load ES modules through `require` (20.19+, 22.12+) and returns the module namespace, so the callable is `require('over-the-wire').default`.
 
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
@@ -45,7 +105,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [Read a capture file](./recipes/read-capture-file.md)
 - [Craft a packet byte for byte](./recipes/craft-by-hand.md)
 
-## Getting started
+## A complete script
 This is traceroute, written with the Node.js standard library and over-the-wire. Each probe is described from the IP layer up; the interface, the source addresses and the gateway's link-layer address are filled in the way the host would send it. The script waits for each answer with a timeout and saves the whole exchange to a pcapng file.
 
 ```javascript
@@ -124,6 +184,7 @@ const pkt = await wire.packet()
 console.log(pkt.iface.name, pkt.layers.Ethernet.dst, pkt.layers.IPv4.src);
 ```
 
+- A destination can be a host name: `.ipv4({ dst: 'github.com' })` is looked up when the packet is awaited.
 - Anything set explicitly is kept as written.
 - Without `await`, nothing is looked up: `.build()` and `.buffer` give the packet exactly as described, and writing the un-awaited builder to a device sends that.
 - `otw({ iface: 'en0' })` binds the context to one interface. Lookups are cached per context for a few seconds, `wire.flush()` drops them.
@@ -170,6 +231,18 @@ const reply = await wire
   .send(wire.packet().ipv4({ dst: '203.0.113.10' }).udp({ src: 40000, dst: 51820 }).payload({ data }))
   .expect(wire.filter().udp({ src: 51820 }), { timeout: 2000 });
 ```
+
+Without a filter, `.expect()` waits for the answer to the packet that was sent:
+
+| Sent | Its answer |
+|---|---|
+| ICMP or ICMPv6 echo request | The echo reply with the same identifier and sequence number, from the destination |
+| TCP segment | A segment from the destination between the same two ports |
+| UDP datagram | A datagram from the destination between the same two ports |
+| ARP who-has | The is-at for the address that was asked about |
+| Any other IP packet | A packet from the destination |
+
+An ICMP error report addressed to the sender (unreachable, time exceeded) also counts as the answer to an IP packet.
 
 `wire.close()` closes the devices opened by `send`.
 

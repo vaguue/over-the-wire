@@ -27,7 +27,11 @@
       "title": "over-the-wire"
     }
   },
+  "markdown": {
+    "idInHeadings": true
+  },
   "plugins": [
-    "jsdoc-plugins/packet-methods.cjs"
+    "jsdoc-plugins/packet-methods.cjs",
+    "jsdoc-plugins/readme-links.cjs"
   ]
 }
