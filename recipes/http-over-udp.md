@@ -1,54 +1,49 @@
-HTTP over UDP: a request in a datagram, to a `node:http` server that never listens on TCP.
+HTTP over UDP: a request in one datagram, the response in another, and no TCP anywhere.
 
-HTTP does not care what carries its bytes. The server here gets each datagram as a connection. On the client `wire.http()` is Node's own HTTP machinery without a socket: it gives the request as bytes and takes the bytes of the response back.
+HTTP does not care what carries its bytes. Both sides here are datagram sockets of the library. A message is written by the `HTTP` layer and read by an `http.session()`, the same two things that read and write HTTP over TCP.
 
 ```javascript
-import nodeHttp from 'node:http';
-import { Duplex } from 'node:stream';
-import otw from 'over-the-wire';
+import otw, { http } from 'over-the-wire';
 
 const LOOPBACK = '127.0.0.1';
 const PORT = 8080;
 
 const wire = otw();
 
-const serverSocket = await wire.socket().inet().dgram().udp().bind({ ip: LOOPBACK, port: PORT });
-const server = nodeHttp.createServer((request, response) => {
-  response.end(`you asked for ${request.url} over UDP\n`);
+const bytesOf = (message) => {
+  return wire.packet().http(message).buffer;
+};
+
+const server = await wire.socket().inet().dgram().udp().bind({ ip: LOOPBACK, port: PORT });
+
+server.on('data', (datagram) => {
+  const session = http.session();
+
+  for (const request of session.request(datagram.buffer)) {
+    const response = bytesOf({
+      status: http.STATUS_OK,
+      headers: { 'content-type': 'text/plain' },
+      body: `you asked for ${request.path} over UDP\n`,
+    });
+
+    server.write({ data: response, to: datagram.peer });
+  }
 });
 
-serverSocket.on('data', (datagram) => {
-  const connection = new Duplex({
-    read() {},
-    write(bytes, encoding, sent) {
-      if (bytes.length === 0) {
-        sent();
-        return;
-      }
+const client = await wire.socket().inet().dgram().udp().to({ ip: LOOPBACK, port: PORT });
+const session = http.session();
+const request = bytesOf({ method: http.METHOD_GET, path: '/hello', headers: { host: 'udp.example' } });
 
-      serverSocket.write({ data: bytes, to: datagram.peer }, sent);
-    },
-  });
-
-  server.emit('connection', connection);
-  connection.push(datagram.buffer);
+client.on('data', (datagram) => {
+  for (const response of session.response(datagram.buffer)) {
+    console.log(`${response.status} ${response.reason} (HTTP/${response.version})`);
+    console.log(response.body.toString());
+    wire.close();
+  }
 });
 
-const clientSocket = await wire.socket().inet().dgram().udp().to({ ip: LOOPBACK, port: PORT });
-const exchange = wire.http(`http://${LOOPBACK}:${PORT}/hello`, { headers: { host: 'udp.example' } });
-
-clientSocket.on('data', (datagram) => {
-  exchange.deliver(datagram.buffer);
-});
-
-clientSocket.write(await exchange.requestBytes());
-
-const response = await exchange.response;
-
-console.log(`${response.status} ${response.reason} (HTTP/${response.httpVersion})`);
-console.log(response.body.toString());
-
-wire.close();
+session.request(request);
+client.write(request);
 ```
 
 ```
@@ -58,5 +53,6 @@ you asked for /hello over UDP
 ```
 
 - `wire.socket().inet().dgram().udp()` is a datagram socket of the library; `bind` makes it the server's, `to` the client's.
-- `wire.http(url, options)` opens no socket. `requestBytes()` is the request to put on the wire, `deliver(bytes)` takes what came back, and `response` resolves once the whole message has been read.
+- `wire.packet().http(message).buffer` is a request or a response as bytes.
+- `http.session()` owns the state of one conversation: `session.request(bytes)` and `session.response(bytes)` return the messages that became whole. The server starts a session per datagram, the client keeps one for its exchange.
 - One message has to fit one datagram here: nothing reorders or repeats them.

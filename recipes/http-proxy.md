@@ -73,7 +73,10 @@ const forward = async (request) => {
       }
     });
 
-    upstream.on('error', reject);
+    upstream.on('error', (err) => {
+      session.close();
+      reject(err);
+    });
   });
 };
 
@@ -86,6 +89,10 @@ const toClient = (request, response) => {
   }
   else if (response.headers['content-length'] !== undefined) {
     headers['content-length'] = response.headers['content-length'];
+  }
+
+  if (!request.keepAlive) {
+    headers.connection = 'close';
   }
 
   return bytesOf({ ...response, headers });
@@ -117,7 +124,13 @@ const exchange = async (client, request) => {
   try {
     const response = intercept.response(await forward(sent), sent);
 
-    client.write(toClient(sent, response));
+    if (!sent.keepAlive) {
+      client.end(toClient(sent, response));
+    }
+    else {
+      client.write(toClient(sent, response));
+    }
+
     console.log(`#${number} ${sent.method} ${originOf(sent).url.href} -> ${response.status} ${response.reason}, ${response.body.length} bytes`);
   }
   catch (err) {
@@ -141,6 +154,11 @@ proxy.on('data', (client) => {
       }
 
       inOrder = inOrder.then(() => exchange(client, request));
+
+      if (!request.keepAlive) {
+        client.off('data', onBytes);
+        return;
+      }
     }
 
     if (session.error !== null) {
@@ -150,6 +168,7 @@ proxy.on('data', (client) => {
 
   client.on('data', onBytes);
   client.on('error', () => {});
+  client.on('close', () => session.close());
 });
 
 console.log(`proxy on ${PORT}: curl -x http://127.0.0.1:${PORT} http://example.com/`);
@@ -164,9 +183,10 @@ proxy on 8080: curl -x http://127.0.0.1:8080 http://example.com/
 #4 CONNECT example.com:443 -> tunnel, the bytes inside are not read
 ```
 
-- `http.session()` owns the state of one conversation. `session.request(bytes)` and `session.response(bytes)` take the bytes of a connection as they arrive, in pieces of any size, and return the messages that became whole: headers, and the body with chunked encoding removed. `session.end()` closes a response that lasts until the connection does.
+- `http.session()` owns the state of one conversation. `session.request(bytes)` and `session.response(bytes)` take the bytes of a connection as they arrive, in pieces of any size, and return the messages that became whole: headers, and the body with chunked encoding removed. `session.end()` closes a response that lasts until the connection does, and `session.close()` gives the parsers back when the conversation is over.
 - The session knows which request a response answers, so a response to `HEAD` is not waited on for a body.
 - `wire.packet().http(message).buffer` writes a message back as bytes, after `intercept` had its way with it.
 - The listening side and the connection to the origin are sockets of the library: `wire.socket().inet().stream().tcp()` with `.listen()` or `.connect()`. The system keeps the connections; the library hands out what arrives as packets with the bytes in `buffer`, and `wire.close()` closes all of them. A host name in `connect` is resolved by the system.
 - HTTPS passes through a `CONNECT` tunnel unread. Reading it would take a certificate authority of the proxy's own that the client trusts, which this recipe does not do.
+- `request.keepAlive` is false for a request with `Connection: close` and for an HTTP/1.0 one: it gets its response and then the end of the connection. Whatever the client sends after such a request is not read.
 - Each request opens its own connection to the origin, and a message is held in memory whole before it travels on.

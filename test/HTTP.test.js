@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import otw, { Packet, FilterBuilder, http, tcp, sendOverHttp } from '#lib/index';
+import otw, { Packet, FilterBuilder, http, tcp } from '#lib/index';
 import { HTTP } from '#lib/layers/HTTP';
 
 const STARTUP_CAPTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data', 'startup.pcapng');
@@ -66,6 +66,7 @@ test('a described status makes a response, with its reason and the length of its
       via: '1.1 first',
       'content-length': '12',
     },
+    keepAlive: true,
     body: Buffer.from('nothing here'),
     complete: true,
     messages: [{
@@ -79,6 +80,7 @@ test('a described status makes a response, with its reason and the length of its
         via: '1.1 first',
         'content-length': '12',
       },
+      keepAlive: true,
       body: Buffer.from('nothing here'),
     }],
     error: null,
@@ -175,6 +177,7 @@ test('with a state, a message cut into segments anywhere comes out whole', () =>
     status: 200,
     reason: 'OK',
     headers: { 'transfer-encoding': 'chunked', 'x-trace': 'abc' },
+    keepAlive: true,
     body: Buffer.from('hello world'),
   }]);
 });
@@ -256,6 +259,49 @@ test('a session reads the bytes of a connection: a response to HEAD has no body,
 
   assert.deepEqual(confused.request(Buffer.from('\x16\x03\x01 not http')), []);
   assert.equal(confused.error, 'HPE_INVALID_METHOD');
+});
+
+test('a session gives its parsers back: by close, by end, and a reader that was closed reads nothing more', () => {
+  const closed = http.session();
+
+  closed.request(Buffer.from('GET / HTTP/1.1\r\n\r\n'));
+  closed.close();
+  closed.close();
+
+  assert.equal(closed.requests.closed, true);
+  assert.equal(closed.responses.closed, true);
+  assert.deepEqual(closed.request(Buffer.from('GET / HTTP/1.1\r\n\r\n')), []);
+  assert.equal(closed.error, 'HPE_CLOSED_CONNECTION');
+
+  const ended = http.session();
+
+  ended.request(Buffer.from('GET / HTTP/1.1\r\n\r\n'));
+  ended.response(Buffer.from('HTTP/1.1 200 OK\r\n\r\nuntil close'));
+
+  assert.equal(ended.end()[0].body.toString(), 'until close');
+  assert.equal(ended.responses.closed, true);
+
+  const packets = http.session();
+  const [start] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD]);
+
+  readWith(packets, start);
+  const [flow] = packets.state.flows.values();
+  packets.close();
+
+  assert.equal(flow.context.closed, true);
+  assert.equal(packets.state.size, 0);
+});
+
+test('a message tells whether the connection lasts after it, the way llhttp reads Connection and the version', () => {
+  const keepAliveOf = (text) => {
+    return http.session().request(Buffer.from(text))[0].keepAlive;
+  };
+
+  assert.equal(keepAliveOf('GET / HTTP/1.1\r\n\r\n'), true);
+  assert.equal(keepAliveOf('GET / HTTP/1.1\r\nConnection: close\r\n\r\n'), false);
+  assert.equal(keepAliveOf('GET / HTTP/1.1\r\nConnection: keep-alive\r\nconnection: close\r\n\r\n'), false);
+  assert.equal(keepAliveOf('GET / HTTP/1.0\r\n\r\n'), false);
+  assert.equal(keepAliveOf('GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n'), true);
 });
 
 test('with a state: the end of the connection forgets the stream', () => {
@@ -403,112 +449,4 @@ test('with a state, a real capture gives whole messages: heads and bodies that t
   assert.equal(messages.length, 28);
   assert.deepEqual(messages.slice(0, 5), ['GET /ping', '301 Moved Permanently 0', 'GET /connecttest.txt', '200 OK 22', 'POST /']);
   assert.equal(messages.includes('200 OK 2119'), true);
-});
-
-
-const overASocket = (exchange, port) => {
-  const connection = net.connect(port, '127.0.0.1');
-
-  connection.on('data', (chunk) => {
-    exchange.deliver(chunk);
-  });
-
-  connection.on('end', () => {
-    exchange.end();
-  });
-
-  exchange.requestBytes().then((bytes) => {
-    connection.write(bytes);
-  });
-
-  return connection;
-};
-
-test('the Sans-IO driver produces request bytes and parses the reply over any transport', async () => {
-  const seen = [];
-
-  const server = nodeHttp.createServer((request, response) => {
-    const body = [];
-    request.on('data', (chunk) => {
-      body.push(chunk);
-    });
-    request.on('end', () => {
-      seen.push({ method: request.method, url: request.url, body: Buffer.concat(body).toString() });
-      response.writeHead(201, 'Created', { 'content-type': 'text/plain' });
-      response.end(`answer for ${request.url}`);
-    });
-  });
-
-  await new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', resolve);
-  });
-
-  try {
-    const { port } = server.address();
-
-    const get = otw().http(`http://127.0.0.1:${port}/thing?q=1`, { headers: { host: `127.0.0.1:${port}` } });
-    const requestBytes = await get.requestBytes();
-
-    assert.match(requestBytes.toString(), /^GET \/thing\?q=1 HTTP\/1\.1\r\n/);
-    assert.match(requestBytes.toString(), /connection: close\r\n/);
-
-    const getConnection = overASocket(get, port);
-    const getResponse = await get.response;
-    getConnection.end();
-
-    assert.equal(getResponse.status, 201);
-    assert.equal(getResponse.reason, 'Created');
-    assert.equal(getResponse.httpVersion, '1.1');
-    assert.equal(getResponse.headers['content-type'], 'text/plain');
-    assert.equal(getResponse.body.toString(), 'answer for /thing?q=1');
-
-    const post = sendOverHttp(`http://127.0.0.1:${port}/submit`, {
-      method: 'POST',
-      headers: { host: `127.0.0.1:${port}`, 'content-type': 'text/plain' },
-      body: 'over the wire',
-    });
-
-    const postConnection = overASocket(post, port);
-    const postResponse = await post.response;
-    postConnection.end();
-
-    assert.equal(postResponse.status, 201);
-    assert.equal(postResponse.body.toString(), 'answer for /submit');
-    assert.deepEqual(seen, [
-      { method: 'GET', url: '/thing?q=1', body: '' },
-      { method: 'POST', url: '/submit', body: 'over the wire' },
-    ]);
-  }
-  finally {
-    server.close();
-  }
-});
-
-test('the driver opens no socket of its own: the bytes wait for a transport', async () => {
-  const exchange = otw().http('http://10.0.0.2/never', { headers: { host: '10.0.0.2' } });
-  const requestBytes = await exchange.requestBytes();
-
-  assert.match(requestBytes.toString(), /^GET \/never HTTP\/1\.1\r\n/);
-  assert.equal(exchange.transport.listening, undefined);
-
-  let settled = false;
-  exchange.response.then(() => {
-    settled = true;
-  }, () => {
-    settled = true;
-  });
-
-  await new Promise((resolve) => {
-    setTimeout(resolve, 50);
-  });
-
-  assert.equal(settled, false);
-
-  exchange.deliver(Buffer.from('HTTP/1.1 204 No Content\r\ncontent-length: 0\r\n\r\n'));
-  exchange.end();
-
-  const response = await exchange.response;
-
-  assert.equal(response.status, 204);
-  assert.equal(response.body.length, 0);
 });
