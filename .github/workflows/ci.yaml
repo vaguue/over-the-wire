@@ -305,7 +305,7 @@ jobs:
           cmake -S standalone -B build-standalone/cmake -DNODE_SOURCE_DIR="$(ls -d "$PWD"/libnode/node-v*)"
           cmake --build build-standalone/cmake -j"$(sysctl -n hw.ncpu)"
           strip build-standalone/cmake/otw
-          sh standalone/smoke.sh build-standalone/cmake/otw
+          sh misc/standalone/smoke.sh build-standalone/cmake/otw
           mkdir standalone-release
           cp build-standalone/cmake/otw "standalone-release/otw-macos-$(node -p process.arch)"
         shell: bash
@@ -400,7 +400,7 @@ jobs:
         shell: cmd
 
       - name: Run with Npcap
-        run: sh standalone/smoke.sh standalone-release/otw-windows-x64.exe
+        run: sh misc/standalone/smoke.sh standalone-release/otw-windows-x64.exe
         shell: bash
 
       - name: Upload

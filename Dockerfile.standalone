@@ -33,7 +33,7 @@ RUN ! ldd /release/otw-linux-* | grep -E 'libpcap|libstdc\+\+|libnode'
 
 FROM debian:11-slim AS runs-without-node
 COPY --from=build /release /release
-COPY standalone/smoke.sh /tmp/smoke.sh
+COPY misc/standalone/smoke.sh /tmp/smoke.sh
 RUN sh /tmp/smoke.sh /release/otw-linux-* > /smoke.log 2>&1 || (cat /smoke.log && false)
 
 FROM build AS verified
