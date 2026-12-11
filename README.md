@@ -53,21 +53,39 @@ The session above is recorded in [`assets/demo.cast`](./assets/demo.cast): `asci
 - Parsing and serializing pcap and pcapng file formats
 - Creating custom non-TCP/UDP socket instances
 
-## Installation
+## Getting started
+
+Two things are the same however over-the-wire is installed:
+
+- Capturing and sending need the privileges tcpdump needs: `sudo` on Linux and macOS, unless your user can already open capture devices, and a terminal started as administrator on Windows, unless Npcap was installed without that restriction.
+- There is nothing to set up: the interface, the gateway and the addresses are found on the host.
+
+### Node.js
+
+| | |
+|---|---|
+| Node.js | 18 or newer |
+| Linux | x64 or arm64, glibc 2.28 or newer, or musl. Nothing else: the prebuilt binding carries its own libpcap. |
+| macOS | 11 or newer, arm64 or x64. libpcap is part of the system. |
+| Windows | x64, with [Npcap](https://npcap.com) installed. Wireshark installs it. |
 
 ```bash
-npm install over-the-wire --save
+npm install over-the-wire
 ```
 
-`npm install --global over-the-wire` puts the `otw` command on the path; without that it runs as `npx over-the-wire`.
+The install step downloads a prebuilt binding for the system; one binary serves every supported Node.js version. When there is none, or it does not load, the step says why and builds from source, which takes a C++ compiler, CMake and the libpcap headers (`libpcap-dev` on Debian and Ubuntu, the Npcap SDK on Windows). `OVER_THE_WIRE_PREBUILDS` points the install step at a mirror of the release assets.
 
-## System Requirements
-- Libpcap/WinPcap/Npcap library installed (if Wireshark is installed on your system, you are good to go)
-- Node.js 18 or higher. The package is an ES module: use `import`. `require('over-the-wire')` works on Node.js versions that can load ES modules through `require` (20.19+, 22.12+) and returns the module namespace, so the callable is `require('over-the-wire').default`.
-- C++ compiler and CMake, if there are no prebuilt bindings for your system
-- Capturing and sending need the same privileges as tcpdump, so run with `sudo` unless your user can already open capture devices.
+`npm install --global over-the-wire` puts the `otw` command on the path; without that it runs as `npx over-the-wire`. To check the installation:
 
-Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and arm64), macOS 11 or newer (arm64 and x64) and Windows (x64). One binary serves every supported Node.js version. The Linux binaries carry their own libpcap, so nothing has to be installed next to them. When a prebuilt binary is missing or does not load, the install step says why and builds from source. `OVER_THE_WIRE_PREBUILDS` points the install step at a mirror of the release assets.
+```
+$ otw --version
+$ sudo otw
+otw> r = wire.w(wire.p.ipv4({ dst: 'github.com' }).icmp()).ex()
+```
+
+`otw --version` needs no privileges and tells that the binding loaded. The line in the shell sends one echo request and waits for its reply.
+
+The package is an ES module: use `import`. `require('over-the-wire')` works on Node.js versions that can load ES modules through `require` (20.19+, 22.12+) and returns the module namespace, so the callable is `require('over-the-wire').default`.
 
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
