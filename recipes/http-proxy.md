@@ -3,7 +3,6 @@ An intercepting HTTP proxy, in the manner of Burp: every request and response th
 Point a client at it (`curl -x http://127.0.0.1:8080 ...`, or the proxy setting of a browser). `intercept.request` and `intercept.response` get each message as an object and return what should travel on.
 
 ```javascript
-import net from 'node:net';
 import otw, { http } from 'over-the-wire';
 
 const PORT = Number(process.argv[2] ?? 8080);
@@ -37,10 +36,14 @@ const originOf = (request) => {
   return { host: url.hostname, port: Number(url.port || http.PORT), path: `${url.pathname}${url.search}`, url };
 };
 
-const forward = (request) => {
+const connectTo = (host, port) => {
+  return wire.socket().inet().stream().tcp().connect({ ip: host, port });
+};
+
+const forward = async (request) => {
   const { host, port, path, url } = originOf(request);
   const session = http.session();
-  const upstream = net.connect(port, host);
+  const upstream = await connectTo(host, port);
   const headers = { ...endToEnd(request.headers), host: url.host, connection: 'close' };
 
   if (request.body.length > 0) {
@@ -55,8 +58,8 @@ const forward = (request) => {
   return new Promise((resolve, reject) => {
     const answered = [];
 
-    upstream.on('data', (bytes) => {
-      answered.push(...session.response(bytes));
+    upstream.on('data', (received) => {
+      answered.push(...session.response(received.buffer));
     });
 
     upstream.on('end', () => {
@@ -88,16 +91,21 @@ const toClient = (request, response) => {
   return bytesOf({ ...response, headers });
 };
 
-const tunnel = (client, request) => {
+const tunnel = async (client, request) => {
   const [host, port] = request.path.split(':');
-  const upstream = net.connect(Number(port), host, () => {
+
+  try {
+    const upstream = await connectTo(host, Number(port));
+
+    upstream.on('error', () => client.destroy());
+    client.on('error', () => upstream.destroy());
     client.write(bytesOf({ status: http.STATUS_OK, reason: 'Connection Established' }));
     client.pipe(upstream);
     upstream.pipe(client);
-  });
-
-  upstream.on('error', () => client.destroy());
-  client.on('error', () => upstream.destroy());
+  }
+  catch (err) {
+    client.destroy();
+  }
 
   console.log(`#${++exchanges} CONNECT ${request.path} -> tunnel, the bytes inside are not read`);
 };
@@ -118,12 +126,14 @@ const exchange = async (client, request) => {
   }
 };
 
-const proxy = net.createServer((client) => {
+const proxy = await wire.socket().inet().stream().tcp().bind({ port: PORT }).listen();
+
+proxy.on('data', (client) => {
   const session = http.session();
   let inOrder = Promise.resolve();
 
-  const onBytes = (bytes) => {
-    for (const request of session.request(bytes)) {
+  const onBytes = (received) => {
+    for (const request of session.request(received.buffer)) {
       if (request.method === http.METHOD_CONNECT) {
         client.off('data', onBytes);
         tunnel(client, request);
@@ -142,9 +152,7 @@ const proxy = net.createServer((client) => {
   client.on('error', () => {});
 });
 
-proxy.listen(PORT, () => {
-  console.log(`proxy on ${PORT}: curl -x http://127.0.0.1:${PORT} http://example.com/`);
-});
+console.log(`proxy on ${PORT}: curl -x http://127.0.0.1:${PORT} http://example.com/`);
 ```
 
 ```
@@ -159,6 +167,6 @@ proxy on 8080: curl -x http://127.0.0.1:8080 http://example.com/
 - `http.session()` owns the state of one conversation. `session.request(bytes)` and `session.response(bytes)` take the bytes of a connection as they arrive, in pieces of any size, and return the messages that became whole: headers, and the body with chunked encoding removed. `session.end()` closes a response that lasts until the connection does.
 - The session knows which request a response answers, so a response to `HEAD` is not waited on for a body.
 - `wire.packet().http(message).buffer` writes a message back as bytes, after `intercept` had its way with it.
-- The listening side and the connection to the origin are `node:net`: the sockets of the library are raw and datagram ones, and a proxy has to accept connections the system keeps.
+- The listening side and the connection to the origin are sockets of the library: `wire.socket().inet().stream().tcp()` with `.listen()` or `.connect()`. The system keeps the connections; the library hands out what arrives as packets with the bytes in `buffer`, and `wire.close()` closes all of them. A host name in `connect` is resolved by the system.
 - HTTPS passes through a `CONNECT` tunnel unread. Reading it would take a certificate authority of the proxy's own that the client trusts, which this recipe does not do.
 - Each request opens its own connection to the origin, and a message is held in memory whole before it travels on.
