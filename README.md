@@ -35,7 +35,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`dig`](./recipes/dig.md)
 - [`arping`](./recipes/arping.md)
 - [`tcpdump`](./recipes/tcpdump.md)
-- [Watch HTTP requests and responses](./recipes/http.md)
+- [HTTP over a TCP socket, and over a UDP one](./recipes/http.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
 - [`netstat -tulpn`](./recipes/netstat.md)
 - [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)

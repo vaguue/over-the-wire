@@ -15,7 +15,7 @@
     "title": "tcpdump"
   },
   "http": {
-    "title": "Watch HTTP requests and responses"
+    "title": "HTTP over a TCP socket, and over a UDP one"
   },
   "syn-scan": {
     "title": "nmap -sS"

@@ -179,6 +179,22 @@ test('with a state, a message cut into segments anywhere comes out whole', () =>
   }]);
 });
 
+test('a packet whose layers were already read, by a filter for one, is read again with the state', () => {
+  const state = otw.state();
+  const [headStart, headEnd] = segmentsOf(CHUNKED_RESPONSE, [20, CHUNKED_HEAD - 20]);
+  const first = new Packet({ buffer: headStart, iface: ETHERNET });
+  const second = new Packet({ buffer: headEnd, iface: ETHERNET });
+
+  assert.ok(new FilterBuilder().tcp({ src: http.PORT }).matches(first));
+  assert.ok(new FilterBuilder().tcp({ src: http.PORT }).matches(second));
+  assert.equal(second.layers.HTTP, undefined);
+
+  first.with(state);
+
+  assert.equal(second.with(state).layers.HTTP.status, 200);
+  assert.deepEqual(Object.keys(second.layers), ['Ethernet', 'IPv4', 'TCP', 'HTTP']);
+});
+
 test('without a state the same segments are read one by one, and a continuation is a payload', () => {
   const [headStart, headEnd] = segmentsOf(CHUNKED_RESPONSE, [20, CHUNKED_HEAD - 20]);
 
