@@ -133,8 +133,8 @@ const segmentsOf = (bytes, sizes, flags = { psh: 1, ack: 1 }) => {
   return segments;
 };
 
-const readWith = (state, buffer) => {
-  return new Packet({ buffer, iface: ETHERNET }).with(state);
+const readWith = (session, buffer) => {
+  return new Packet({ buffer, iface: ETHERNET }).with(session.state);
 };
 
 const HEAD_END = '\r\n\r\n';
@@ -144,7 +144,7 @@ const FIRST_CHUNK = '5\r\nhello\r\n'.length;
 const UP_TO_SECOND_CHUNK = CHUNKED_HEAD + FIRST_CHUNK;
 
 test('with a state, a message cut into segments anywhere comes out whole', () => {
-  const state = otw.state();
+  const state = http.session();
   const [headStart, headEnd, bodyStart, bodyEnd] = segmentsOf(CHUNKED_RESPONSE, [20, CHUNKED_HEAD - 20, FIRST_CHUNK, CHUNKED_RESPONSE.length - UP_TO_SECOND_CHUNK]);
 
   const first = readWith(state, headStart).layers.HTTP;
@@ -180,7 +180,7 @@ test('with a state, a message cut into segments anywhere comes out whole', () =>
 });
 
 test('a packet whose layers were already read, by a filter for one, is read again with the state', () => {
-  const state = otw.state();
+  const state = http.session();
   const [headStart, headEnd] = segmentsOf(CHUNKED_RESPONSE, [20, CHUNKED_HEAD - 20]);
   const first = new Packet({ buffer: headStart, iface: ETHERNET });
   const second = new Packet({ buffer: headEnd, iface: ETHERNET });
@@ -189,9 +189,9 @@ test('a packet whose layers were already read, by a filter for one, is read agai
   assert.ok(new FilterBuilder().tcp({ src: http.PORT }).matches(second));
   assert.equal(second.layers.HTTP, undefined);
 
-  first.with(state);
+  first.with(state.state);
 
-  assert.equal(second.with(state).layers.HTTP.status, 200);
+  assert.equal(second.with(state.state).layers.HTTP.status, 200);
   assert.deepEqual(Object.keys(second.layers), ['Ethernet', 'IPv4', 'TCP', 'HTTP']);
 });
 
@@ -206,7 +206,7 @@ test('with a state: two messages in one segment, a retransmission, a lost segmen
   const one = 'HTTP/1.1 204 No Content\r\n\r\n';
   const two = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok';
   const pipelined = Buffer.from(one + two + one);
-  const state = otw.state();
+  const state = http.session();
   const [both, rest] = segmentsOf(pipelined, [one.length + two.length - 1, one.length + 1]);
 
   const bothRead = readWith(state, both).layers.HTTP;
@@ -222,32 +222,52 @@ test('with a state: two messages in one segment, a retransmission, a lost segmen
   assert.equal(restRead.body.toString(), 'k');
   assert.deepEqual(restRead.messages.map(message => [message.status, message.body.toString()]), [[200, 'ok'], [204, '']]);
 
-  const lossy = otw.state();
+  const lossy = http.session();
   const [start, lost, afterTheGap] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD, FIRST_CHUNK, CHUNKED_RESPONSE.length - UP_TO_SECOND_CHUNK]);
 
   assert.equal(readWith(lossy, start).layers.HTTP.status, 200);
   assert.equal(lost.length > 0, true);
   assert.deepEqual(Object.keys(readWith(lossy, afterTheGap).layers), ['Ethernet', 'IPv4', 'TCP', 'Payload']);
-  assert.equal(lossy.size, 0);
+  assert.equal(lossy.state.size, 0);
 
-  const broken = otw.state();
+  const broken = http.session();
   const [goodStart, garbage] = segmentsOf(Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokthis is not http'), [40, 17]);
 
   assert.equal(readWith(broken, goodStart).layers.HTTP.messages.length, 1);
   assert.equal(readWith(broken, garbage).layers.HTTP.error, 'HPE_INVALID_CONSTANT');
-  assert.equal(broken.size, 0);
+  assert.equal(broken.state.size, 0);
+});
+
+test('a session reads the bytes of a connection: a response to HEAD has no body, one without a length ends with the connection', () => {
+  const session = http.session();
+
+  const requests = session.request(Buffer.from('HEAD /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n'));
+
+  assert.deepEqual(requests.map(({ method, path }) => `${method} ${path}`), ['HEAD /a', 'GET /b']);
+
+  const answers = session.response(Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\nHTTP/1.1 200 OK\r\n\r\nuntil the'));
+
+  assert.deepEqual(answers.map(({ status, body }) => [status, body.length]), [[200, 0]]);
+  assert.deepEqual(session.response(Buffer.from(' end')), []);
+  assert.deepEqual(session.end().map(({ body }) => body.toString()), ['until the end']);
+  assert.equal(session.error, null);
+
+  const confused = http.session();
+
+  assert.deepEqual(confused.request(Buffer.from('\x16\x03\x01 not http')), []);
+  assert.equal(confused.error, 'HPE_INVALID_METHOD');
 });
 
 test('with a state: the end of the connection forgets the stream', () => {
-  const state = otw.state();
+  const state = http.session();
   const [start] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD]);
   const [end] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD, FIRST_CHUNK], { fin: 1, ack: 1 }).slice(1);
 
   readWith(state, start);
-  assert.equal(state.size, 1);
+  assert.equal(state.state.size, 1);
 
   assert.equal(readWith(state, end).layers.HTTP.body.toString(), 'hello');
-  assert.equal(state.size, 0);
+  assert.equal(state.state.size, 0);
 });
 
 test('it is recognised by content on any port, and other payloads stay payloads', () => {
@@ -369,13 +389,13 @@ test('requests and responses are found in a real capture', async () => {
 
 test('with a state, a real capture gives whole messages: heads and bodies that took two segments', async () => {
   const reader = otw.pcap.createReadStream({ format: 'pcapng' });
-  const state = otw.state();
+  const state = http.session();
   const messages = [];
 
   fs.createReadStream(STARTUP_CAPTURE).pipe(reader);
 
   for await (const packet of reader) {
-    for (const message of packet.with(state).layers.HTTP?.messages ?? []) {
+    for (const message of state.read(packet)) {
       messages.push(message.isRequest ? `${message.method} ${message.path}` : `${message.status} ${message.reason} ${message.body.length}`);
     }
   }

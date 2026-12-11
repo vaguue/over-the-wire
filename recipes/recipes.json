@@ -15,7 +15,13 @@
     "title": "tcpdump"
   },
   "http": {
-    "title": "HTTP over a TCP socket, and over a UDP one"
+    "title": "HTTP over a TCP socket"
+  },
+  "http-over-udp": {
+    "title": "HTTP over UDP"
+  },
+  "http-proxy": {
+    "title": "An intercepting HTTP proxy"
   },
   "syn-scan": {
     "title": "nmap -sS"
