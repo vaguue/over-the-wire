@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.13)
 cmake_policy(SET CMP0042 NEW)
 
+if(POLICY CMP0091)
+  cmake_policy(SET CMP0091 NEW)
+endif()
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
 project(otw C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -38,7 +44,35 @@ if(NOT MSVC)
   add_compile_options(-Wno-error=deprecated)
 endif()
 
-if(NODE_SOURCE_DIR)
+if(WIN32)
+  add_compile_options(/WX-)
+  add_definitions(-D_SILENCE_ALL_MS_EXT_DEPRECATION_WARNINGS=1)
+endif()
+
+if(NODE_SOURCE_DIR AND MSVC)
+  target_include_directories(${PROJECT_NAME} PRIVATE
+    "${NODE_SOURCE_DIR}/src"
+    "${NODE_SOURCE_DIR}/deps/v8/include"
+    "${NODE_SOURCE_DIR}/deps/uv/include"
+  )
+
+  file(GLOB NODE_ARCHIVES "${NODE_SOURCE_DIR}/out/Release/lib/*.lib")
+  list(FILTER NODE_ARCHIVES EXCLUDE REGEX "gtest|torque|icutools|v8_init\\.lib")
+  file(GLOB_RECURSE NODE_SNAPSHOT "${NODE_SOURCE_DIR}/out/Release/node_snapshot.obj")
+
+  if(NOT NODE_ARCHIVES OR NOT NODE_SNAPSHOT)
+    message(FATAL_ERROR "${NODE_SOURCE_DIR} is not a Node.js tree built by vcbuild.bat with static: run standalone/libnode.sh first")
+  endif()
+
+  list(GET NODE_SNAPSHOT 0 NODE_SNAPSHOT)
+  target_sources(${PROJECT_NAME} PRIVATE ${NODE_SNAPSHOT})
+  set_source_files_properties(${NODE_SNAPSHOT} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${NODE_ARCHIVES}
+    advapi32 bcrypt crypt32 dbghelp delayimp gdi32 iphlpapi ole32 psapi shell32 shlwapi user32 userenv uuid winmm ws2_32
+  )
+  target_link_options(${PROJECT_NAME} PRIVATE /DELAYLOAD:wpcap.dll /DELAYLOAD:Packet.dll)
+elseif(NODE_SOURCE_DIR)
   target_include_directories(${PROJECT_NAME} PRIVATE
     "${NODE_SOURCE_DIR}/src"
     "${NODE_SOURCE_DIR}/deps/v8/include"

@@ -5,7 +5,7 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { parseScriptArguments } from '#lib/cli/scriptArguments';
 import { checkSupportedSystem } from '#lib/cli/run';
@@ -198,6 +198,28 @@ test('through Node.js: update points at npm', async () => {
 
   assert.equal(asked.status, 0, asked.stderr);
   assert.match(asked.stdout, /npm install --global over-the-wire@latest/);
+});
+
+test('the standalone binary on Windows: the asset is an .exe and the running one is moved aside, not overwritten', async () => {
+  const standaloneHost = await import(pathToFileURL(path.join(PACKAGE_ROOT, 'standalone', 'host.js')).href);
+
+  assert.equal(standaloneHost.releaseAsset('win32', 'x64'), 'otw-windows-x64.exe');
+  assert.equal(standaloneHost.releaseAsset('linux', 'arm64'), 'otw-linux-arm64');
+
+  await inTemporaryDirectory(async (directory) => {
+    const executable = path.join(directory, 'otw.exe');
+    const downloaded = path.join(directory, 'otw.exe.download.exe');
+
+    fs.writeFileSync(executable, 'running');
+    fs.writeFileSync(downloaded, 'new');
+    fs.writeFileSync(`${executable}.old`, 'left by the update before');
+
+    standaloneHost.replaceExecutable(downloaded, executable, 'win32');
+
+    assert.equal(fs.readFileSync(executable, 'utf8'), 'new');
+    assert.equal(fs.readFileSync(`${executable}.old`, 'utf8'), 'running');
+    assert.equal(fs.existsSync(downloaded), false);
+  });
 });
 
 test('install.sh puts the binary for this system in place and refuses one that does not run', async (t) => {

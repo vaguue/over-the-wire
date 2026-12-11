@@ -331,3 +331,96 @@ jobs:
                 data: await fs.readFile(`./standalone-release/${file}`)
               });
             }
+
+  standalone_windows:
+    needs: [draft_release]
+    name: "Standalone binary, Windows"
+    runs-on: windows-2022
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Submodule update
+        run: git submodule update --init --recursive
+        shell: bash
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install Npcap SDK
+        run: |
+          choco install wget --no-progress
+          mkdir -p npcap
+          wget "https://npcap.com/dist/npcap-sdk-1.13.zip"
+          unzip npcap-sdk-1.13.zip -d npcap
+        shell: bash
+
+      - name: Node.js build, cached between runs
+        uses: actions/cache@v4
+        with:
+          path: libnode
+          key: libnode-windows-2022-${{ hashFiles('standalone/libnode.sh') }}
+
+      - name: Build Node.js as a static library
+        run: standalone/libnode.sh "$(pwd -W)/libnode"
+        shell: bash
+
+      - name: Build, and run without Npcap on the machine
+        run: |
+          npm ci --ignore-scripts
+          npm run standalone-bundle
+          cmake -S standalone -B build-standalone/cmake -A x64 -DNODE_SOURCE_DIR="$(ls -d "$(pwd -W)"/libnode/node-v*)" -DPCAP_ROOT="$(pwd -W)/npcap"
+          cmake --build build-standalone/cmake --config Release --parallel
+          mkdir standalone-release
+          cp build-standalone/cmake/Release/otw.exe standalone-release/otw-windows-x64.exe
+          standalone-release/otw-windows-x64.exe --version
+          standalone-release/otw-windows-x64.exe docs icmp | grep -q "icmp.ECHO_REQUEST"
+        shell: bash
+
+      - name: Install Npcap OEM
+        env:
+          NPCAP_OEM_URL: ${{ secrets.NPCAP_OEM_URL }}
+        run: |
+          @echo off
+          if "%NPCAP_OEM_URL%"=="" (
+            echo ::error::The NPCAP_OEM_URL secret is not set
+            exit /b 1
+          )
+          curl -sSfL "%NPCAP_OEM_URL%" --output "%RUNNER_TEMP%\npcap-oem.exe" || exit /b 1
+          start /wait "" "%RUNNER_TEMP%\npcap-oem.exe" /S
+          del "%RUNNER_TEMP%\npcap-oem.exe"
+          if not exist C:\Windows\System32\Npcap\wpcap.dll (
+            echo ::error::Npcap was not installed
+            exit /b 1
+          )
+        shell: cmd
+
+      - name: Run with Npcap
+        run: sh standalone/smoke.sh standalone-release/otw-windows-x64.exe
+        shell: bash
+
+      - name: Upload
+        uses: actions/github-script@v2
+        env:
+          RELEASE_ID: ${{ needs.draft_release.outputs.release_id }}
+        with:
+          github-token: ${{secrets.GITHUB_TOKEN}}
+          script: |
+            const release_id = process.env.RELEASE_ID;
+            const fs = require('fs').promises;
+            const { repo: { owner, repo } } = context;
+
+            for (let file of await fs.readdir('standalone-release')) {
+              console.log('uploading', file);
+
+              await github.repos.uploadReleaseAsset({
+                owner, repo,
+                release_id,
+                name: file,
+                data: await fs.readFile(`./standalone-release/${file}`)
+              });
+            }

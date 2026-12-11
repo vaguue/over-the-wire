@@ -54,4 +54,17 @@ arping.options = { supported_os: ['linux', 'mac'] };
 
 ## Windows
 
-The pcap dependency is never redistributed inside the binary. On Windows it is [Npcap](https://npcap.com), which the user installs themselves (as Wireshark requires), and the binary links it dynamically through `wpcap.dll` at runtime — the same way PcapPlusPlus links it everywhere else. So there is no license reason to withhold a Windows build, and `otw-windows-x64.exe` is a normal target: build it against the Npcap SDK and a Windows Node.js library, exactly like the macOS build but with MSVC. Capture needs Npcap present at runtime; reading and writing capture files and crafting packets do not.
+`otw-windows-x64.exe` is built with MSVC from the same sources. In Git Bash, with Visual Studio 2022, Python and the [Npcap SDK](https://npcap.com/#download) unpacked into `npcap`:
+
+```bash
+standalone/libnode.sh "$(pwd -W)/libnode"
+npm run standalone-bundle
+cmake -S standalone -B build-standalone/cmake -A x64 -DNODE_SOURCE_DIR="$(ls -d "$(pwd -W)"/libnode/node-v*)" -DPCAP_ROOT="$(pwd -W)/npcap"
+cmake --build build-standalone/cmake --config Release --parallel
+sh standalone/smoke.sh build-standalone/cmake/Release/otw.exe
+```
+
+- `libnode.sh` clones the Node.js tag, checks that it is the pinned commit and runs `vcbuild.bat release x64 static`.
+- Node.js and the C++ runtime are inside the executable. Npcap is not: it cannot be redistributed, so the user installs it, as for Wireshark.
+- `wpcap.dll` and `Packet.dll` are delay-loaded from `System32\Npcap`. Without Npcap the binary still starts, and says that Npcap is missing when something needs capture.
+- `otw update` moves the running executable aside as `otw.exe.old`, because Windows does not let it be overwritten.

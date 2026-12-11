@@ -11,7 +11,7 @@ cat > "$WORKDIR/script.mjs" <<'SCRIPT'
 import otw, { icmp } from 'over-the-wire';
 
 export const options = {
-  supported_os: ['linux', 'mac'],
+  supported_os: ['linux', 'mac', 'windows'],
 };
 
 export default async function (wire, args) {

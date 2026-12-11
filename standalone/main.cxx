@@ -1,4 +1,11 @@
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <delayimp.h>
+#endif
+
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -8,7 +15,7 @@
 #include <node_api.h>
 #include <uv.h>
 
-extern const char overTheWireBundle[];
+extern const unsigned char overTheWireBundle[];
 extern const size_t overTheWireBundleLength;
 
 extern "C" napi_value napi_register_module_v1(napi_env env, napi_value exports);
@@ -65,7 +72,7 @@ struct Runtime {
 
       node::AddLinkedBinding(env, binding);
 
-      v8::MaybeLocal<v8::Value> loaded = node::LoadEnvironment(env, std::string_view(overTheWireBundle, overTheWireBundleLength));
+      v8::MaybeLocal<v8::Value> loaded = node::LoadEnvironment(env, std::string_view(reinterpret_cast<const char*>(overTheWireBundle), overTheWireBundleLength));
 
       if (loaded.IsEmpty()) {
         return 1;
@@ -79,7 +86,7 @@ struct Runtime {
   }
 };
 
-int main(int argc, char** argv) {
+int start(int argc, char** argv) {
   argv = uv_setup_args(argc, argv);
 
   std::vector<std::string> arguments(argv, argv + argc);
@@ -103,3 +110,72 @@ int main(int argc, char** argv) {
   Runtime runtime;
   return runtime.run(arguments);
 }
+
+#ifdef _WIN32
+
+static const wchar_t* npcapDirectoryName = L"\\Npcap";
+
+static FARPROC WINAPI npcapIsMissing(unsigned notification, PDelayLoadInfo failed) {
+  if (notification == dliFailLoadLib) {
+    fprintf(stderr, "otw: %s was not found. Capturing and sending packets on Windows needs Npcap: https://npcap.com\n", failed->szDll);
+    exit(1);
+  }
+
+  return nullptr;
+}
+
+extern "C" const PfnDliHook __pfnDliFailureHook2 = npcapIsMissing;
+
+static void searchNpcapDirectory() {
+  wchar_t systemDirectory[MAX_PATH];
+  UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+
+  if (length == 0 || length >= MAX_PATH) {
+    return;
+  }
+
+  std::wstring npcapDirectory = std::wstring(systemDirectory, length) + npcapDirectoryName;
+  SetDllDirectoryW(npcapDirectory.c_str());
+}
+
+static std::string toUtf8(const wchar_t* wide) {
+  int size = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+
+  if (size <= 0) {
+    return std::string();
+  }
+
+  std::string utf8(size, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8.data(), size, nullptr, nullptr);
+  utf8.resize(size - 1);
+
+  return utf8;
+}
+
+int wmain(int argc, wchar_t** wideArguments) {
+  searchNpcapDirectory();
+
+  std::vector<std::string> utf8Arguments;
+
+  for (int index = 0; index < argc; ++index) {
+    utf8Arguments.push_back(toUtf8(wideArguments[index]));
+  }
+
+  std::vector<char*> argv;
+
+  for (std::string& argument : utf8Arguments) {
+    argv.push_back(argument.data());
+  }
+
+  argv.push_back(nullptr);
+
+  return start(argc, argv.data());
+}
+
+#else
+
+int main(int argc, char** argv) {
+  return start(argc, argv);
+}
+
+#endif

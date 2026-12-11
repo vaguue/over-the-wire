@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from 'esbuild';
 
-const RAW_STRING_DELIMITER = 'OTW_BUNDLE';
+const BYTES_PER_LINE = 32;
 const EMBEDDED_NODE = 'node22';
 
 const require = createRequire(import.meta.url);
@@ -33,15 +33,21 @@ const standaloneModules = {
 };
 
 const asCxxSource = (script) => {
-  if (script.includes(`)${RAW_STRING_DELIMITER}"`)) {
-    throw new Error('The bundle contains the delimiter of the string literal it is embedded in');
+  const bytes = Buffer.from(script, 'utf8');
+  const lines = [];
+
+  for (let offset = 0; offset < bytes.length; offset += BYTES_PER_LINE) {
+    lines.push(`  ${Array.from(bytes.subarray(offset, offset + BYTES_PER_LINE)).join(', ')},`);
   }
 
   return [
     '#include <cstddef>',
     '',
-    `extern const char overTheWireBundle[] = R"${RAW_STRING_DELIMITER}(${script})${RAW_STRING_DELIMITER}";`,
-    'extern const size_t overTheWireBundleLength = sizeof(overTheWireBundle) - 1;',
+    'extern const unsigned char overTheWireBundle[] = {',
+    ...lines,
+    '};',
+    '',
+    `extern const size_t overTheWireBundleLength = ${bytes.length};`,
     '',
   ].join('\n');
 };

@@ -14,7 +14,11 @@ const EXECUTABLE = 0o755;
 const SYSTEM_NAMES = {
   darwin: 'macos',
   linux: 'linux',
+  win32: 'windows',
 };
+
+const WINDOWS = 'win32';
+const WINDOWS_SUFFIX = '.exe';
 
 let packageIsExposed = false;
 
@@ -74,7 +78,18 @@ const releaseAsset = (platform = os.platform(), arch = os.arch()) => {
     throw err;
   }
 
-  return `otw-${system}-${arch}`;
+  return `otw-${system}-${arch}${platform === WINDOWS ? WINDOWS_SUFFIX : ''}`;
+};
+
+const replaceExecutable = (downloaded, executable, platform = os.platform()) => {
+  if (platform === WINDOWS) {
+    const previous = `${executable}.old`;
+
+    fs.rmSync(previous, { force: true });
+    fs.renameSync(executable, previous);
+  }
+
+  fs.renameSync(downloaded, executable);
 };
 
 const versionOf = (executable) => {
@@ -84,7 +99,7 @@ const versionOf = (executable) => {
 
 const update = async ({ log = console.log, executable = process.execPath, releases = process.env.OVER_THE_WIRE_RELEASES ?? DEFAULT_RELEASES } = {}) => {
   const url = `${releases.replace(/\/$/, '')}/${releaseAsset()}`;
-  const downloaded = `${executable}.download`;
+  const downloaded = `${executable}.download${os.platform() === WINDOWS ? WINDOWS_SUFFIX : ''}`;
 
   log('[*] Updating the binary...');
 
@@ -103,10 +118,10 @@ const update = async ({ log = console.log, executable = process.execPath, releas
     throw new Error(`What was downloaded from ${url} does not run on this system, the current binary is kept`);
   }
 
-  fs.renameSync(downloaded, executable);
+  replaceExecutable(downloaded, executable);
   log(`[*] ${packageVersion()} -> ${newVersion}. It takes effect the next time otw starts.`);
 
   return true;
 };
 
-export { packageVersion, exposePackage, importScript, update, releaseAsset };
+export { packageVersion, exposePackage, importScript, update, releaseAsset, replaceExecutable };
