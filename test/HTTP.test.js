@@ -68,6 +68,20 @@ test('a described status makes a response, with its reason and the length of its
     },
     body: Buffer.from('nothing here'),
     complete: true,
+    messages: [{
+      isRequest: false,
+      version: '1.1',
+      status: 404,
+      reason: 'Not Found',
+      headers: {
+        'content-type': 'text/plain',
+        'set-cookie': ['a=1', 'b=2'],
+        via: '1.1 first',
+        'content-length': '12',
+      },
+      body: Buffer.from('nothing here'),
+    }],
+    error: null,
   });
 });
 
@@ -89,9 +103,135 @@ test('repeated header fields are joined, a head cut by the segment is told apart
   const partial = new HTTP(cut);
 
   assert.equal(partial.complete, false);
-  assert.equal(partial.status, 200);
-  assert.equal(partial.headers.vary, 'Accept, Origin');
+  assert.equal(partial.isResponse, true);
+  assert.equal(partial.status, undefined);
+  assert.equal(partial.headers, undefined);
   assert.equal(partial.body.length, 0);
+  assert.deepEqual(partial.messages, []);
+});
+
+const RESPONSE_PORTS = { src: http.PORT, dst: 40000 };
+const FIRST_SEQUENCE = 1000;
+
+const segmentsOf = (bytes, sizes, flags = { psh: 1, ack: 1 }) => {
+  const segments = [];
+  let offset = 0;
+
+  for (const size of sizes) {
+    const data = bytes.subarray(offset, offset + size);
+
+    const built = new Packet({ iface: ETHERNET })
+      .ethernet()
+      .ipv4({ src: '10.0.0.2', dst: '10.0.0.1' })
+      .tcp({ ...RESPONSE_PORTS, seq: FIRST_SEQUENCE + offset, flags })
+      .payload({ data });
+
+    segments.push(built.buffer);
+    offset += size;
+  }
+
+  return segments;
+};
+
+const readWith = (state, buffer) => {
+  return new Packet({ buffer, iface: ETHERNET }).with(state);
+};
+
+const HEAD_END = '\r\n\r\n';
+const CHUNKED_RESPONSE = Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Trace: abc\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n');
+const CHUNKED_HEAD = CHUNKED_RESPONSE.indexOf(HEAD_END) + HEAD_END.length;
+const FIRST_CHUNK = '5\r\nhello\r\n'.length;
+const UP_TO_SECOND_CHUNK = CHUNKED_HEAD + FIRST_CHUNK;
+
+test('with a state, a message cut into segments anywhere comes out whole', () => {
+  const state = otw.state();
+  const [headStart, headEnd, bodyStart, bodyEnd] = segmentsOf(CHUNKED_RESPONSE, [20, CHUNKED_HEAD - 20, FIRST_CHUNK, CHUNKED_RESPONSE.length - UP_TO_SECOND_CHUNK]);
+
+  const first = readWith(state, headStart).layers.HTTP;
+
+  assert.equal(first.complete, false);
+  assert.equal(first.status, undefined);
+  assert.deepEqual(first.messages, []);
+
+  const second = readWith(state, headEnd).layers.HTTP;
+
+  assert.equal(second.complete, true);
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.headers, { 'transfer-encoding': 'chunked', 'x-trace': 'abc' });
+  assert.deepEqual(second.messages, []);
+
+  const third = readWith(state, bodyStart).layers.HTTP;
+
+  assert.equal(third.status, 200);
+  assert.equal(third.body.toString(), 'hello');
+  assert.deepEqual(third.messages, []);
+
+  const last = readWith(state, bodyEnd).layers.HTTP;
+
+  assert.equal(last.body.toString(), ' world');
+  assert.deepEqual(last.messages, [{
+    isRequest: false,
+    version: '1.1',
+    status: 200,
+    reason: 'OK',
+    headers: { 'transfer-encoding': 'chunked', 'x-trace': 'abc' },
+    body: Buffer.from('hello world'),
+  }]);
+});
+
+test('without a state the same segments are read one by one, and a continuation is a payload', () => {
+  const [headStart, headEnd] = segmentsOf(CHUNKED_RESPONSE, [20, CHUNKED_HEAD - 20]);
+
+  assert.equal(new Packet({ buffer: headStart, iface: ETHERNET }).layers.HTTP.complete, false);
+  assert.deepEqual(Object.keys(new Packet({ buffer: headEnd, iface: ETHERNET }).layers), ['Ethernet', 'IPv4', 'TCP', 'Payload']);
+});
+
+test('with a state: two messages in one segment, a retransmission, a lost segment, bytes that are not HTTP', () => {
+  const one = 'HTTP/1.1 204 No Content\r\n\r\n';
+  const two = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok';
+  const pipelined = Buffer.from(one + two + one);
+  const state = otw.state();
+  const [both, rest] = segmentsOf(pipelined, [one.length + two.length - 1, one.length + 1]);
+
+  const bothRead = readWith(state, both).layers.HTTP;
+
+  assert.equal(bothRead.status, 204);
+  assert.deepEqual(bothRead.messages.map(message => message.status), [204]);
+
+  assert.deepEqual(Object.keys(readWith(state, both).layers), ['Ethernet', 'IPv4', 'TCP', 'Payload']);
+
+  const restRead = readWith(state, rest).layers.HTTP;
+
+  assert.equal(restRead.status, 200);
+  assert.equal(restRead.body.toString(), 'k');
+  assert.deepEqual(restRead.messages.map(message => [message.status, message.body.toString()]), [[200, 'ok'], [204, '']]);
+
+  const lossy = otw.state();
+  const [start, lost, afterTheGap] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD, FIRST_CHUNK, CHUNKED_RESPONSE.length - UP_TO_SECOND_CHUNK]);
+
+  assert.equal(readWith(lossy, start).layers.HTTP.status, 200);
+  assert.equal(lost.length > 0, true);
+  assert.deepEqual(Object.keys(readWith(lossy, afterTheGap).layers), ['Ethernet', 'IPv4', 'TCP', 'Payload']);
+  assert.equal(lossy.size, 0);
+
+  const broken = otw.state();
+  const [goodStart, garbage] = segmentsOf(Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokthis is not http'), [40, 17]);
+
+  assert.equal(readWith(broken, goodStart).layers.HTTP.messages.length, 1);
+  assert.equal(readWith(broken, garbage).layers.HTTP.error, 'HPE_INVALID_CONSTANT');
+  assert.equal(broken.size, 0);
+});
+
+test('with a state: the end of the connection forgets the stream', () => {
+  const state = otw.state();
+  const [start] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD]);
+  const [end] = segmentsOf(CHUNKED_RESPONSE, [CHUNKED_HEAD, FIRST_CHUNK], { fin: 1, ack: 1 }).slice(1);
+
+  readWith(state, start);
+  assert.equal(state.size, 1);
+
+  assert.equal(readWith(state, end).layers.HTTP.body.toString(), 'hello');
+  assert.equal(state.size, 0);
 });
 
 test('it is recognised by content on any port, and other payloads stay payloads', () => {
@@ -208,7 +348,25 @@ test('requests and responses are found in a real capture', async () => {
   }
 
   assert.equal(messages.length, 28);
-  assert.deepEqual(messages.slice(0, 2), ['GET /ping', '301 Moved Permanently']);
+  assert.deepEqual(messages.slice(0, 3), ['GET /ping', 'undefined undefined', 'GET /connecttest.txt']);
+});
+
+test('with a state, a real capture gives whole messages: heads and bodies that took two segments', async () => {
+  const reader = otw.pcap.createReadStream({ format: 'pcapng' });
+  const state = otw.state();
+  const messages = [];
+
+  fs.createReadStream(STARTUP_CAPTURE).pipe(reader);
+
+  for await (const packet of reader) {
+    for (const message of packet.with(state).layers.HTTP?.messages ?? []) {
+      messages.push(message.isRequest ? `${message.method} ${message.path}` : `${message.status} ${message.reason} ${message.body.length}`);
+    }
+  }
+
+  assert.equal(messages.length, 28);
+  assert.deepEqual(messages.slice(0, 5), ['GET /ping', '301 Moved Permanently 0', 'GET /connecttest.txt', '200 OK 22', 'POST /']);
+  assert.equal(messages.includes('200 OK 2119'), true);
 });
 
 

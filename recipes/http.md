@@ -130,4 +130,17 @@ method=GET path=/hello body=""
 - `wire.http(url, options)` is the Sans-IO driver. It returns the request as bytes to put on the wire (`bytesToSend()`), takes the response bytes back (`deliver`), and resolves `response` once Node's parser has read the whole message. It opens no socket of its own, so the bytes can travel however this code decides to send them.
 - The request here asks for `connection: close`, so the server ends the body by closing: the final `FIN` marks the end, which is simpler than following `Content-Length` and chunked encoding by hand. That part stays Node's.
 - This is a single connection with one segment in flight and no retransmission, which is enough for a request and a short reply on a local network. It is not a TCP stack.
-- To watch an ordinary request instead of crafting one, capture the traffic of a `fetch` and read each segment with the `HTTP` layer: `packet.layers.HTTP` under TCP, with `message.method`, `message.status`, `message.headers`. See the layer in `otw docs http`.
+- To watch ordinary requests instead of crafting one, read a capture with a state. A message rarely fits one segment, so the `HTTP` layer continues from the previous segment of the same connection and hands out each message when its last byte arrives, parsed by llhttp, the parser of Node.js:
+
+  ```javascript
+  const state = otw.state();
+  const capture = await wire.capture(wire.filter().tcp({ port: tcp.PORT_HTTP }));
+
+  for await (const packet of capture) {
+    for (const message of packet.with(state).layers.HTTP?.messages ?? []) {
+      console.log(message.isRequest ? `${message.method} ${message.path}` : `${message.status} ${message.body.length} bytes`);
+    }
+  }
+  ```
+
+  The state is yours: one per capture, given to every packet in the order it was captured. Without it `packet.layers.HTTP` tells only what fits the one segment. See the layer in `otw docs http`.
