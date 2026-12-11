@@ -40,5 +40,8 @@
   },
   "craft-by-hand": {
     "title": "Craft a packet byte for byte"
+  },
+  "standalone-binary": {
+    "title": "Scripts for otw, and building it as a single binary"
   }
 }

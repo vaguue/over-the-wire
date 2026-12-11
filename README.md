@@ -27,6 +27,38 @@ Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and
 npm install over-the-wire --save
 ```
 
+### Single executable
+
+`otw` also exists as one executable with Node.js inside, for machines where installing Node.js is not an option.
+
+| | |
+|---|---|
+| Linux | x64 or arm64, glibc 2.28 or newer. Nothing else has to be installed. |
+| macOS | arm64 or x64. Nothing else has to be installed. |
+| Windows | x64. Capturing and sending need [Npcap](https://npcap.com) installed; without it the shell and `otw docs` still run. |
+
+On Linux and macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.ps1 | iex
+```
+
+To check the installation:
+
+```
+$ otw --version
+$ sudo otw
+otw> r = wire.w(wire.p.ipv4({ dst: 'github.com' }).icmp()).ex()
+```
+
+It is the same command with the same API: the shell, the script runner and `otw docs`. `import ... from 'over-the-wire'` resolves to what is inside the executable. `otw update`, or `.update` in the shell, replaces it with the latest release.
+
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
 
@@ -44,6 +76,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [Capture traffic into a pcapng file](./recipes/capture-to-file.md)
 - [Read a capture file](./recipes/read-capture-file.md)
 - [Craft a packet byte for byte](./recipes/craft-by-hand.md)
+- [Scripts for `otw`, and building it as a single binary](./recipes/standalone-binary.md)
 
 ## Getting started
 This is traceroute, written with the Node.js standard library and over-the-wire. Each probe is described from the IP layer up; the interface, the source addresses and the gateway's link-layer address are filled in the way the host would send it. The script waits for each answer with a timeout and saves the whole exchange to a pcapng file.
