@@ -40,11 +40,58 @@ const connectTo = (host, port) => {
   return wire.socket().inet().stream().tcp().connect({ ip: host, port });
 };
 
-const forward = async (request) => {
+const openUpstream = async (upstreams, host, port) => {
+  const key = `${host}:${port}`;
+  const socket = await connectTo(host, port);
+  const upstream = { socket, session: http.session(), waiting: null };
+
+  const settle = (responses, failure) => {
+    const [response = null] = responses.filter(({ status }) => status >= http.STATUS_OK);
+    const { waiting } = upstream;
+
+    if (waiting === null || (response === null && failure === null)) {
+      return;
+    }
+
+    upstream.waiting = null;
+
+    if (response === null) {
+      waiting.reject(failure);
+    }
+    else {
+      waiting.resolve(response);
+    }
+  };
+
+  socket.on('data', (received) => {
+    settle(upstream.session.response(received.buffer), null);
+  });
+
+  socket.on('end', () => {
+    settle(upstream.session.end(), new Error(`${key} closed the connection without a response`));
+  });
+
+  socket.on('error', (err) => {
+    settle([], err);
+  });
+
+  socket.on('close', () => {
+    upstream.session.close();
+
+    if (upstreams.get(key) === upstream) {
+      upstreams.delete(key);
+    }
+  });
+
+  upstreams.set(key, upstream);
+
+  return upstream;
+};
+
+const forward = async (upstreams, request) => {
   const { host, port, path, url } = originOf(request);
-  const session = http.session();
-  const upstream = await connectTo(host, port);
-  const headers = { ...endToEnd(request.headers), host: url.host, connection: 'close' };
+  const upstream = upstreams.get(`${host}:${port}`) ?? await openUpstream(upstreams, host, port);
+  const headers = { ...endToEnd(request.headers), host: url.host };
 
   if (request.body.length > 0) {
     headers['content-length'] = String(request.body.length);
@@ -52,32 +99,18 @@ const forward = async (request) => {
 
   const requestBytes = bytesOf({ ...request, path, headers });
 
-  session.request(requestBytes);
-  upstream.write(requestBytes);
-
-  return new Promise((resolve, reject) => {
-    const answered = [];
-
-    upstream.on('data', (received) => {
-      answered.push(...session.response(received.buffer));
-    });
-
-    upstream.on('end', () => {
-      const [response = null] = [...answered, ...session.end()].filter(({ status }) => status >= http.STATUS_OK);
-
-      if (response === null) {
-        reject(new Error(`${host}:${port} closed the connection without a response`));
-      }
-      else {
-        resolve(response);
-      }
-    });
-
-    upstream.on('error', (err) => {
-      session.close();
-      reject(err);
-    });
+  const response = await new Promise((resolve, reject) => {
+    upstream.waiting = { resolve, reject };
+    upstream.session.request(requestBytes);
+    upstream.socket.write(requestBytes);
   });
+
+  if (!response.keepAlive) {
+    upstreams.delete(`${host}:${port}`);
+    upstream.socket.end();
+  }
+
+  return response;
 };
 
 const toClient = (request, response) => {
@@ -117,12 +150,12 @@ const tunnel = async (client, request) => {
   console.log(`#${++exchanges} CONNECT ${request.path} -> tunnel, the bytes inside are not read`);
 };
 
-const exchange = async (client, request) => {
+const exchange = async (client, upstreams, request) => {
   const number = ++exchanges;
   const sent = intercept.request(request);
 
   try {
-    const response = intercept.response(await forward(sent), sent);
+    const response = intercept.response(await forward(upstreams, sent), sent);
 
     if (!sent.keepAlive) {
       client.end(toClient(sent, response));
@@ -143,6 +176,7 @@ const proxy = await wire.socket().inet().stream().tcp().bind({ port: PORT }).lis
 
 proxy.on('data', (client) => {
   const session = http.session();
+  const upstreams = new Map();
   let inOrder = Promise.resolve();
 
   const onBytes = (received) => {
@@ -153,7 +187,7 @@ proxy.on('data', (client) => {
         return;
       }
 
-      inOrder = inOrder.then(() => exchange(client, request));
+      inOrder = inOrder.then(() => exchange(client, upstreams, request));
 
       if (!request.keepAlive) {
         client.off('data', onBytes);
@@ -168,7 +202,14 @@ proxy.on('data', (client) => {
 
   client.on('data', onBytes);
   client.on('error', () => {});
-  client.on('close', () => session.close());
+
+  client.on('close', () => {
+    session.close();
+
+    for (const { socket } of upstreams.values()) {
+      socket.destroy();
+    }
+  });
 });
 
 console.log(`proxy on ${PORT}: curl -x http://127.0.0.1:${PORT} http://example.com/`);
@@ -189,4 +230,4 @@ proxy on 8080: curl -x http://127.0.0.1:8080 http://example.com/
 - The listening side and the connection to the origin are sockets of the library: `wire.socket().inet().stream().tcp()` with `.listen()` or `.connect()`. The system keeps the connections; the library hands out what arrives as packets with the bytes in `buffer`, and `wire.close()` closes all of them. A host name in `connect` is resolved by the system.
 - HTTPS passes through a `CONNECT` tunnel unread. Reading it takes a TLS session on each side of the proxy, as in [HTTPS: a TLS session under an HTTP session](./https.md), and a certificate authority of the proxy's own that the client trusts, which this recipe does not have.
 - `request.keepAlive` is false for a request with `Connection: close` and for an HTTP/1.0 one: it gets its response and then the end of the connection. Whatever the client sends after such a request is not read.
-- Each request opens its own connection to the origin, and a message is held in memory whole before it travels on.
+- A client connection keeps one connection to each origin it talks to and sends its requests over it one after another, each with its own session. A message is held in memory whole before it travels on.
