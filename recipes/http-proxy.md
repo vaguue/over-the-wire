@@ -187,6 +187,6 @@ proxy on 8080: curl -x http://127.0.0.1:8080 http://example.com/
 - The session knows which request a response answers, so a response to `HEAD` is not waited on for a body.
 - `wire.packet().http(message).buffer` writes a message back as bytes, after `intercept` had its way with it.
 - The listening side and the connection to the origin are sockets of the library: `wire.socket().inet().stream().tcp()` with `.listen()` or `.connect()`. The system keeps the connections; the library hands out what arrives as packets with the bytes in `buffer`, and `wire.close()` closes all of them. A host name in `connect` is resolved by the system.
-- HTTPS passes through a `CONNECT` tunnel unread. Reading it would take a certificate authority of the proxy's own that the client trusts, which this recipe does not do.
+- HTTPS passes through a `CONNECT` tunnel unread. Reading it takes a TLS session on each side of the proxy, as in [HTTPS: a TLS session under an HTTP session](./https.md), and a certificate authority of the proxy's own that the client trusts, which this recipe does not have.
 - `request.keepAlive` is false for a request with `Connection: close` and for an HTTP/1.0 one: it gets its response and then the end of the connection. Whatever the client sends after such a request is not read.
 - Each request opens its own connection to the origin, and a message is held in memory whole before it travels on.

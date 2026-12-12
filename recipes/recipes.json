@@ -23,6 +23,9 @@
   "http-proxy": {
     "title": "An intercepting HTTP proxy"
   },
+  "https": {
+    "title": "HTTPS: a TLS session under an HTTP session"
+  },
   "syn-scan": {
     "title": "nmap -sS"
   },

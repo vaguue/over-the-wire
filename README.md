@@ -38,6 +38,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [HTTP over a TCP socket](./recipes/http.md)
 - [HTTP over UDP](./recipes/http-over-udp.md)
 - [An intercepting HTTP proxy](./recipes/http-proxy.md)
+- [HTTPS: a TLS session under an HTTP session](./recipes/https.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
 - [`netstat -tulpn`](./recipes/netstat.md)
 - [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
