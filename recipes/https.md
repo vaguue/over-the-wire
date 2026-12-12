@@ -1,10 +1,10 @@
 An HTTPS request and an HTTPS server, each made of two sessions: a TLS session under an HTTP session.
 
-Neither session touches the socket. The TLS session takes the bytes that came from the peer and gives back two things: records that have to travel to the peer, and the plaintext the peer sent. The HTTP session takes that plaintext and gives back whole messages. The script is the wiring between the socket and the two of them.
+A session sends nothing. It holds what has to be remembered between packets: the HTTP session the place in a message, the TLS session the keys and the place in the handshake. The socket does the sending. The TLS session turns the bytes of the peer into plaintext and plaintext into records to write; the HTTP session turns plaintext into whole messages.
 
 ```
-socket  --bytes-->  secure.receive()  --'data'-->  web.response()  -->  messages
-socket  <--bytes--  'records'         <--          secure.send()   <--  wire.packet().http()
+socket.on('data')  -->  secure.receive(bytes)      -->  web.response(plaintext)  -->  messages
+socket.write()     <--  secure.protect(plaintext)  <--  wire.packet().http()
 ```
 
 ## The client
@@ -25,10 +25,9 @@ const show = (response) => {
 };
 
 secure.on('records', (records) => socket.write(records));
-socket.on('data', (received) => secure.receive(received.buffer));
 
-secure.on('data', (plaintext) => {
-  web.response(plaintext).forEach(show);
+socket.on('data', (received) => {
+  web.response(secure.receive(received.buffer)).forEach(show);
 });
 
 secure.on('end', () => {
@@ -46,7 +45,7 @@ const request = wire.packet().http({
 }).buffer;
 
 web.request(request);
-secure.send(request);
+socket.write(await secure.protect(request));
 ```
 
 ```
@@ -79,21 +78,22 @@ listener.on('data', (client) => {
   const secure = tls.session({ isServer: true, key, cert });
   const web = http.session();
 
-  client.on('data', (received) => secure.receive(received.buffer));
   secure.on('records', (records) => client.write(records));
 
-  secure.on('data', (plaintext) => {
-    for (const request of web.request(plaintext)) {
+  client.on('data', async (received) => {
+    for (const request of web.request(secure.receive(received.buffer))) {
       console.log(`${client.peer.ip} ${request.method} ${request.path}`);
 
-      secure.send(wire.packet().http({
+      const response = wire.packet().http({
         status: http.STATUS_OK,
         headers: { 'Content-Type': 'text/plain' },
         body: `method=${request.method} path=${request.path} body="${request.body}"\n`,
-      }).buffer);
+      }).buffer;
+
+      client.write(await secure.protect(response));
 
       if (!request.keepAlive) {
-        secure.end();
+        client.write(await secure.end());
       }
     }
   });
@@ -130,9 +130,11 @@ The last two lines are a client that does not trust the certificate, and a clien
 ## What each session does
 
 - `tls.session({ serverName })` is the side that starts the handshake, `tls.session({ isServer: true, key, cert })` the side that answers it. OpenSSL of Node.js does the handshake and the encryption, as llhttp does the parsing for HTTP. `alpn` is a list of protocol names to offer; every other option (`ca`, `rejectUnauthorized`, `minVersion`, `maxVersion`, `SNICallback`, `requestCert`, ...) goes to `node:tls` as it is.
-- `secure.receive(bytes)` takes what came from the peer, `secure.send(bytes)` takes what has to be protected. The session answers with events, because one call may produce several records or none: `'records'` is what has to be written to the peer, `'data'` is the plaintext the peer sent, `'secure'` is the end of the handshake, `'end'` is the peer's close_notify, `'error'` is what stopped the session, with the code also kept in `secure.error`.
-- `await secure.handshake()` starts the handshake and resolves with what was agreed on: `version`, `cipher`, `alpn`, `serverName`, `authorized` and `peerCertificate`. It rejects when the certificate is not trusted. `secure.send()` before the handshake is over starts it as well, and the bytes travel as soon as the keys are there.
-- `secure.end()` sends close_notify, `secure.close()` forgets the keys. Attach the listeners before the first `send`, `receive` or `handshake`: the first flight is emitted right away.
+- `secure.receive(bytes)` takes what came from the peer and returns the plaintext in it, empty while the handshake lasts or a record is incomplete.
+- `await secure.protect(plaintext)` gives the records to write, `await secure.end()` the close_notify to write. They are promises because OpenSSL of Node.js hands records out only after the ones before them, not at the call. Plaintext given before the handshake is over is protected as soon as the keys are there.
+- The `'records'` event is what TLS itself owes the peer and no call asked for: the flights of the handshake, session tickets, the answer to a close_notify. The transport writes them as well. `'secure'` is the end of the handshake, `'end'` is the peer's close_notify (`secure.ended`), `'error'` is what stopped the session, with the code also kept in `secure.error`.
+- `await secure.handshake()` starts the handshake and resolves with what was agreed on: `version`, `cipher`, `alpn`, `serverName`, `authorized` and `peerCertificate`. It rejects when the certificate is not trusted. Attach the `'records'` listener before it: the first flight comes right away.
+- `secure.close()` forgets the keys.
 - `http.session()` is the same one as over plain TCP. It does not know there is TLS underneath: it is given plaintext and gives back messages.
 
 ## Reading the handshake of somebody else

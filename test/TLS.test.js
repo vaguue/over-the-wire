@@ -29,18 +29,22 @@ const pairOfSessions = (clientOptions = {}, serverOptions = {}) => {
   const client = tls.session({ serverName: 'localhost', ca: CERTIFICATE, ...clientOptions });
   const server = tls.session({ isServer: true, key: KEY, cert: CERTIFICATE, ...serverOptions });
   const flights = { fromClient: [], fromServer: [] };
+  const plaintext = { atClient: [], atServer: [] };
 
-  client.on('records', (records) => {
+  const toServer = (records) => {
     flights.fromClient.push(records);
-    server.receive(records);
-  });
+    plaintext.atServer.push(server.receive(records));
+  };
 
-  server.on('records', (records) => {
+  const toClient = (records) => {
     flights.fromServer.push(records);
-    client.receive(records);
-  });
+    plaintext.atClient.push(client.receive(records));
+  };
 
-  return { client, server, flights };
+  client.on('records', toServer);
+  server.on('records', toClient);
+
+  return { client, server, flights, plaintext, toServer, toClient };
 };
 
 test('a record is built and read back', () => {
@@ -155,20 +159,8 @@ test('a session reads a record that takes several segments', async () => {
 
 test('two sessions carry an HTTP exchange: TLS under HTTP on both sides', async () => {
   const wire = otw();
-  const { client, server } = pairOfSessions({ alpn: ['http/1.1'] }, { alpn: ['http/1.1'] });
+  const { client, server, plaintext } = pairOfSessions({ alpn: ['http/1.1'] }, { alpn: ['http/1.1'] });
   const web = { client: http.session(), server: http.session() };
-
-  server.on('data', (plaintext) => {
-    for (const request of web.server.request(plaintext)) {
-      server.send(wire.packet().http({ status: http.STATUS_OK, body: `${request.method} ${request.path} ${request.body}` }).buffer);
-    }
-  });
-
-  const answered = new Promise((resolve) => {
-    client.on('data', (plaintext) => {
-      web.client.response(plaintext).forEach(resolve);
-    });
-  });
 
   const details = await client.handshake();
 
@@ -178,28 +170,72 @@ test('two sessions carry an HTTP exchange: TLS under HTTP on both sides', async 
   assert.equal(details.authorized, true);
   assert.equal(details.peerCertificate.subject, 'CN=localhost');
   assert.equal(client.secure, true);
+  assert.equal(Buffer.concat([...plaintext.atClient, ...plaintext.atServer]).length, 0);
 
   const request = wire.packet().http({ method: http.METHOD_POST, path: '/over-tls', headers: { Host: 'localhost' }, body: 'sealed' }).buffer;
+  const sealedRequest = await client.protect(request);
 
   web.client.request(request);
-  client.send(request);
 
-  const response = await answered;
+  assert.ok(sealedRequest.length > request.length);
+  assert.equal(TLS.recognises(sealedRequest), true);
+  assert.equal(sealedRequest.includes('over-tls'), false);
+
+  const [received] = web.server.request(server.receive(sealedRequest));
+
+  assert.equal(received.path, '/over-tls');
+
+  const answer = wire.packet().http({ status: http.STATUS_OK, body: `${received.method} ${received.path} ${received.body}` }).buffer;
+  const [response] = web.client.response(client.receive(await server.protect(answer)));
 
   assert.equal(response.status, http.STATUS_OK);
   assert.equal(response.body.toString(), 'POST /over-tls sealed');
 
   const serverEnded = once(server, 'end');
   const clientEnded = once(client, 'end');
+  const closeNotify = await client.end();
 
-  client.end();
+  assert.ok(closeNotify.length > 0);
+  assert.equal(server.receive(closeNotify).length, 0);
   await Promise.all([serverEnded, clientEnded]);
+
+  assert.equal(server.ended, true);
+  assert.equal(client.ended, true);
 
   client.close();
   server.close();
   web.client.close();
   web.server.close();
   wire.close();
+});
+
+test('plaintext in pieces and records in pieces come out whole', async () => {
+  const { client, server } = pairOfSessions();
+
+  await client.handshake();
+
+  const sealed = Buffer.concat(await Promise.all([client.protect(Buffer.from('one ')), client.protect(Buffer.from('two'))]));
+  const middle = sealed.length - 5;
+
+  assert.equal(server.receive(sealed.subarray(0, middle)).toString(), 'one ');
+  assert.equal(server.receive(sealed.subarray(middle)).toString(), 'two');
+
+  client.close();
+  server.close();
+});
+
+test('plaintext given before the handshake is over is protected once the keys are there', async () => {
+  const { client, server, plaintext } = pairOfSessions();
+  const early = client.protect(Buffer.from('early'));
+
+  await client.handshake();
+
+  const said = Buffer.concat([...plaintext.atServer, server.receive(await early)]);
+
+  assert.equal(said.toString(), 'early');
+
+  client.close();
+  server.close();
 });
 
 test('TLS 1.2 is spoken when nothing newer is allowed', async () => {
@@ -235,8 +271,9 @@ test('a closed session takes nothing and refuses a handshake', async () => {
   await assert.rejects(pending, { code: 'ERR_TLS_SESSION_CLOSED' });
   await assert.rejects(client.handshake(), { code: 'ERR_TLS_SESSION_CLOSED' });
 
-  client.send(Buffer.from('ignored'));
-  client.receive(Buffer.from('ignored'));
+  assert.equal((await client.protect(Buffer.from('ignored'))).length, 0);
+  assert.equal(client.receive(Buffer.from('ignored')).length, 0);
+  assert.equal((await client.end()).length, 0);
   client.close();
   server.close();
 });
