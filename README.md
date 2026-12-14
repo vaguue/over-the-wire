@@ -9,7 +9,7 @@
 
 ```bash
 $ sudo otw
-otw> p = wire.p.ipv4({ dst: 'github.com' }).icmp()
+otw> p = wire.p.ipv4({ dst: 'google.com' }).icmp()
 <Packet eth0 | 50 bytes | Ethernet 8e:72:8c:0e:83:21 > 2a:f8:9a:39:49:72 / IPv4 172.17.0.3 > 4.158.254.48 / ICMP>
 otw> r = wire.w(p).ex()
 <Packet eth0 | 50 bytes | Ethernet 2a:f8:9a:39:49:72 > 8e:72:8c:0e:83:21 / IPv4 4.158.254.48 > 172.17.0.3 / ICMP>
