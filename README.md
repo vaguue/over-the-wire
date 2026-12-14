@@ -7,8 +7,6 @@
 
 *The project is currently under active development.*
 
-Packets from JavaScript: describe one, send it, read the answer.
-
 ```
 $ sudo otw
 otw> p = wire.p.ipv4({ dst: 'github.com' }).icmp()
@@ -43,8 +41,6 @@ setInterval(async () => {
     : `${host} seq=${sequence} ${Date.now() - sentAt} ms ttl=${reply.ipv4.timeToLive}`);
 }, 1000);
 ```
-
-The session above is recorded in [`assets/demo.cast`](./assets/demo.cast): `asciinema play assets/demo.cast`.
 
 ## Overview
 `over-the-wire` is a Node.js packet manipulation library supporting:
