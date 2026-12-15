@@ -43,6 +43,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`ping`](./recipes/ping.md)
 - [`traceroute`](./recipes/traceroute.md)
 - [`dig`](./recipes/dig.md)
+- [`dns-sd -B`](./recipes/mdns.md)
 - [`arping`](./recipes/arping.md)
 - [`tcpdump`](./recipes/tcpdump.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
