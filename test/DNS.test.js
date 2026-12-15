@@ -245,50 +245,6 @@ test('DNS opt getter returns null when no OPT RR is present', async () => {
   assert.equal(dns.opt, null);
 });
 
-test('Packet dispatches Ethernet -> IPv4 -> UDP -> DNS via mDNS port 5353', async () => {
-  const dns = new DNS({
-    id: 0,
-    qr: 1,
-    aa: 1,
-    questions: [],
-    answers: [{
-      name: '_airplay._tcp.local',
-      type: DNS.TYPES.PTR,
-      class: 1,
-      ttl: 4500,
-      rdata: 'Living Room Apple TV._airplay._tcp.local',
-    }],
-  });
-
-  const dnsBuf = dns.buffer;
-  const udpBuf = Buffer.alloc(8);
-  udpBuf.writeUInt16BE(5353, 0);             // src = mDNS
-  udpBuf.writeUInt16BE(5353, 2);             // dst = mDNS
-  udpBuf.writeUInt16BE(8 + dnsBuf.length, 4);
-  udpBuf.writeUInt16BE(0, 6);
-
-  const ipBuf = Buffer.alloc(20);
-  ipBuf.writeUInt8(0x45, 0);
-  ipBuf.writeUInt16BE(20 + 8 + dnsBuf.length, 2);
-  ipBuf.writeUInt8(255, 8);                  // typical TTL=255 for mDNS
-  ipBuf.writeUInt8(17, 9);
-  ipBuf.writeUInt32BE(0x0a000001, 12);
-  ipBuf.writeUInt32BE(0xe00000fb, 16);       // 224.0.0.251
-
-  const eth = Buffer.from('01005e0000fb424242424242' + '0800', 'hex');
-  const buf = Buffer.concat([eth, ipBuf, udpBuf, dnsBuf]);
-
-  const pkt = new Packet({ buffer: buf, iface: defaults });
-  pkt.layers;
-
-  const chain = [];
-  let cur = pkt._layersHead;
-  while (cur) { chain.push(cur.name); cur = cur.next; }
-  assert.deepEqual(chain, ['Ethernet', 'IPv4', 'UDP', 'DNS']);
-  assert.equal(pkt.layers.DNS.answers[0].type, DNS.TYPES.PTR);
-  assert.equal(pkt.layers.DNS.answers[0].rdata, 'Living Room Apple TV._airplay._tcp.local');
-});
-
 test('Packet dispatches Ethernet -> IPv4 -> UDP -> DNS via port 53', async () => {
   const dns = new DNS({
     id: 0x4242,

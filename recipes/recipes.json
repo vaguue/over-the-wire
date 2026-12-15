@@ -8,6 +8,9 @@
   "dig": {
     "title": "dig"
   },
+  "mdns": {
+    "title": "dns-sd -B"
+  },
   "arping": {
     "title": "arping"
   },
