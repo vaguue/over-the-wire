@@ -261,6 +261,40 @@ test('ARP cannot be resolved on an interface without a hardware address or witho
   await assert.rejects(otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR }).exec(), { code: 'ENOADDRESS' });
 });
 
+test('a UDP datagram goes to the port of the layer it carries, awaited or not', () => {
+  const wire = otw({ system: fakeSystem().system });
+  const portsOf = (builder) => {
+    const { src, dst } = builder.build().layers.UDP;
+    return { src, dst };
+  };
+
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ questions: [{ name: 'example.com' }] })), { src: 0, dst: 53 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp()), { src: 0, dst: 123 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '255.255.255.255' }).udp().dhcp()), { src: 68, dst: 67 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()), { src: 5353, dst: 5353 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp().payload({ data: Buffer.from('x') })), { src: 0, dst: 0 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp({ src: 7, dst: 5300 }).dns()), { src: 7, dst: 5300 });
+});
+
+test('an awaited UDP datagram leaves from a random ephemeral port unless one is written', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const query = () => wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ id: 1, questions: [{ name: 'example.com' }] });
+  const sources = new Set();
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { src, dst } = (await query()).layers.UDP;
+
+    assert.ok(src >= 49152 && src <= 65535, `${src}`);
+    assert.equal(dst, 53);
+    sources.add(src);
+  }
+
+  assert.ok(sources.size > 1);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp({ src: 5000 }).dns({ id: 1 })).layers.UDP.src, 5000);
+  assert.equal((await wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()).layers.UDP.src, 5353);
+  assert.equal(query().build().layers.UDP.src, 0);
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';
