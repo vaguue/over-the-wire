@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PassThrough } from 'node:stream';
 import { inspect } from 'node:util';
 
-import otw, { Packet, Wire, icmp, arp, ethernet } from '#lib/index';
+import otw, { Packet, Wire, icmp, arp, ethernet, dns, dhcp, ntp } from '#lib/index';
 import { answerTo } from '#lib/answers';
 import { startRepl, keepSettledValue } from '#lib/cli/repl';
 import { SPIDER, PAINT, logo, banner } from '#lib/cli/logo';
@@ -108,6 +108,50 @@ test('the answer to a TCP or UDP packet comes back between the same ports', () =
   assert.equal(answerTo(query)(synAck), false);
 });
 
+test('the answer to a DNS query carries its identifier', () => {
+  const RESOLVER = '8.8.8.8';
+  const question = { name: 'example.com', type: dns.TYPE_A };
+  const query = reparsed(packet().ipv4({ src: US, dst: RESOLVER }).udp({ src: 40000 }).dns({ id: 7, questions: [question] }));
+  const response = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
+  const toAnotherQuery = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 8, qr: 1, questions: [question] }));
+  const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
+  const refused = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).icmp({ type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE }));
+
+  assert.equal(answerTo(query)(response), true);
+  assert.equal(answerTo(query)(refused), true);
+  assert.equal(answerTo(query)(toAnotherQuery), false);
+  assert.equal(answerTo(query)(fromSomeoneElse), false);
+  assert.equal(answerTo(query)(query), false);
+});
+
+test('the answer to a DHCP request carries its transaction, wherever it comes from', () => {
+  const SERVER = '192.168.1.1';
+  const discover = reparsed(packet().ipv4({ src: '0.0.0.0', dst: '255.255.255.255' }).udp().dhcp({ transactionId: 0x1234 }));
+  const offer = reparsed(packet().ipv4({ src: SERVER, dst: '255.255.255.255' }).udp({ src: dhcp.SERVER_PORT, dst: dhcp.CLIENT_PORT }).dhcp({ opCode: dhcp.BOOT_REPLY, transactionId: 0x1234 }));
+  const offerToSomeoneElse = reparsed(packet().ipv4({ src: SERVER, dst: '255.255.255.255' }).udp({ src: dhcp.SERVER_PORT, dst: dhcp.CLIENT_PORT }).dhcp({ opCode: dhcp.BOOT_REPLY, transactionId: 0x9999 }));
+  const anotherDiscover = reparsed(packet().ipv4({ src: '0.0.0.0', dst: '255.255.255.255' }).udp().dhcp({ transactionId: 0x1234, hops: 1 }));
+  const unrelated = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: 67, dst: 68 }));
+
+  assert.equal(answerTo(discover)(offer), true);
+  assert.equal(answerTo(discover)(offerToSomeoneElse), false);
+  assert.equal(answerTo(discover)(anotherDiscover), false);
+  assert.equal(answerTo(discover)(unrelated), false);
+});
+
+test('the answer to an NTP request repeats the time the request was sent at', () => {
+  const SERVER = '162.159.200.1';
+  const sentAt = new Date('2026-01-02T03:04:05.250Z');
+  const request = reparsed(packet().ipv4({ src: US, dst: SERVER }).udp({ src: 40000 }).ntp({ transmitTimestamp: sentAt }));
+  const reply = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: sentAt, transmitTimestamp: new Date() }));
+  const toAnotherRequest = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: new Date('2026-01-02T03:04:06.000Z') }));
+  const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: sentAt }));
+
+  assert.equal(answerTo(request)(reply), true);
+  assert.equal(answerTo(request)(toAnotherRequest), false);
+  assert.equal(answerTo(request)(fromSomeoneElse), false);
+  assert.equal(answerTo(request)(request), false);
+});
+
 test('the answer to an ARP request tells who has the address', () => {
   const whoHas = reparsed(new Packet({ iface: ETHERNET })
     .ethernet({ dst: ethernet.BROADCAST })
@@ -209,21 +253,16 @@ test('the shell keeps the settled value of a plain assignment', async () => {
   }
 });
 
-test('the logo is the spider of the project, drawn in block characters', () => {
-  const BLOCKS = / ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█/;
+test('the logo is the spider of the project, with an ink for every glyph', () => {
+  const GLYPHS = /^[ #*%+=&@:]*$/;
+  const INKS = /^[ kwcelmhERrqd]*$/;
   const width = SPIDER[0].length;
 
   assert.equal(SPIDER.length, PAINT.length);
   assert.ok(SPIDER.every(row => row.length === width));
   assert.ok(PAINT.every(row => row.length === width));
-  assert.ok(SPIDER.every(row => [...row].every(glyph => BLOCKS.source.includes(glyph))));
-  assert.ok(PAINT.every(row => /^[ kgr]*$/.test(row)));
-
-  const inks = PAINT.join('');
-
-  assert.ok(inks.includes('g'));
-  assert.ok(inks.includes('k'));
-  assert.ok(inks.includes('r'));
+  assert.ok(SPIDER.every(row => GLYPHS.test(row)));
+  assert.ok(PAINT.every(row => INKS.test(row)));
 
   SPIDER.forEach((row, rowIndex) => {
     [...row].forEach((glyph, column) => {
@@ -232,22 +271,39 @@ test('the logo is the spider of the project, drawn in block characters', () => {
   });
 });
 
-test('the banner shows the logo with or without colours', () => {
-  const plain = banner({ version: '1.2.3', iface: 'en0' });
-  const painted = banner({ version: '1.2.3', iface: 'en0', color: true });
-  const RED = '\x1b[31m';
-  const DIM = '\x1b[2m';
+test('the banner shows the logo with or without colours when the terminal has room for it', () => {
+  const WIDE = { columns: 120, rows: 40 };
+  const phrase = 'SYN. SYN. SYN.';
+  const plain = banner({ version: '1.2.3', iface: 'en0', phrase, ...WIDE });
+  const painted = banner({ version: '1.2.3', iface: 'en0', color: true, phrase, ...WIDE });
+  const ESCAPE = '\x1b[';
 
-  assert.ok(!plain.includes('\x1b['));
+  assert.ok(!plain.includes(ESCAPE));
   assert.deepEqual(logo().map(row => row.trimEnd()), plain.split('\n').map(line => line.slice(0, SPIDER[0].length).trimEnd()));
   assert.ok(plain.includes('over-the-wire 1.2.3'));
   assert.ok(plain.includes('on en0'));
+  assert.ok(plain.includes(phrase));
   assert.ok(plain.includes("p = wire.p.ipv4({ dst: 'github.com' }).icmp()"));
   assert.ok(plain.includes('r.ipv4.src'));
-  assert.ok(!banner({ version: '1.2.3' }).includes('on '));
-  assert.ok(painted.includes(RED));
-  assert.ok(painted.includes(DIM));
+  assert.ok(!banner({ version: '1.2.3', phrase, ...WIDE }).includes('on '));
+  assert.ok(painted.includes(ESCAPE));
   assert.equal(painted.split('\n').length, SPIDER.length);
+});
+
+test('the banner fits the terminal: a smaller spider in colour, no spider when there is no room', () => {
+  const phrase = 'SYN. SYN. SYN.';
+  const narrow = banner({ version: '1.2.3', iface: 'en0', phrase, columns: 80, rows: 24 });
+  const smaller = banner({ version: '1.2.3', iface: 'en0', color: true, phrase, columns: 80, rows: 24 });
+  const tiny = banner({ version: '1.2.3', iface: 'en0', color: true, phrase, columns: 40, rows: 10 });
+
+  assert.ok(!narrow.includes(SPIDER[0].trim()));
+  assert.ok(narrow.startsWith('over-the-wire 1.2.3  on en0'));
+  assert.ok(narrow.includes(phrase));
+  assert.ok(smaller.split('\n').length < SPIDER.length);
+  assert.ok(smaller.split('\n').length > narrow.split('\n').length);
+  assert.ok(smaller.includes('over-the-wire 1.2.3'));
+  assert.ok(tiny.includes('over-the-wire 1.2.3'));
+  assert.equal(tiny.split('\n').length, narrow.split('\n').length);
 });
 
 test('layers and the wire print as what they mean, not as what they are made of', () => {

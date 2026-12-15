@@ -205,6 +205,242 @@ test('packets without an IP destination resolve to what was written', async () =
   assert.equal(calls.routes + calls.neighbours, 0);
 });
 
+test('an awaited ARP request gets the addresses of the interface and an Ethernet header', async () => {
+  const { system } = fakeSystem();
+  const pkt = await otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR });
+
+  assert.deepEqual(Object.keys(pkt.layers), ['Ethernet', 'ARP']);
+  assert.equal(pkt.layers.Ethernet.src, OWN_MAC);
+  assert.equal(pkt.layers.Ethernet.dst, 'ff:ff:ff:ff:ff:ff');
+  assert.equal(pkt.layers.Ethernet.type, 0x0806);
+  assert.equal(pkt.layers.ARP.hardwareSrc, OWN_MAC);
+  assert.equal(pkt.layers.ARP.protocolSrc, OWN_ADDRESS);
+  assert.equal(pkt.layers.ARP.protocolDst, NEIGHBOUR);
+  assert.equal(pkt.iface.name, 'en0');
+});
+
+test('what is written in an ARP packet is kept when awaited', async () => {
+  const { system } = fakeSystem();
+  const wire = otw({ system });
+
+  const spoofed = await wire.packet()
+    .ethernet({ dst: GATEWAY_MAC })
+    .arp({ opcode: 'who-has', hardwareSrc: '11:11:11:11:11:11', protocolSrc: '192.168.1.200', protocolDst: GATEWAY });
+
+  assert.equal(spoofed.layers.Ethernet.dst, GATEWAY_MAC);
+  assert.equal(spoofed.layers.Ethernet.src, OWN_MAC);
+  assert.equal(spoofed.layers.ARP.hardwareSrc, '11:11:11:11:11:11');
+  assert.equal(spoofed.layers.ARP.protocolSrc, '192.168.1.200');
+
+  const reply = await wire.packet().arp({ opcode: 'is-at', hardwareDst: NEIGHBOUR_MAC, protocolDst: NEIGHBOUR });
+
+  assert.equal(reply.layers.Ethernet.dst, NEIGHBOUR_MAC);
+  assert.equal(reply.layers.ARP.hardwareSrc, OWN_MAC);
+});
+
+test('without await an ARP packet is left as written', () => {
+  const { system, calls } = fakeSystem();
+  const pkt = otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR }).build();
+
+  assert.deepEqual(Object.keys(pkt.layers), ['ARP']);
+  assert.equal(pkt.layers.ARP.hardwareSrc, '00:00:00:00:00:00');
+  assert.equal(pkt.layers.ARP.protocolSrc, '0.0.0.0');
+  assert.equal(calls.routes, 0);
+});
+
+test('ARP cannot be resolved on an interface without a hardware address or without an IPv4 address', async () => {
+  const { system } = fakeSystem();
+  const interfaces = system.networkInterfaces();
+
+  await assert.rejects(otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: '10.8.0.9' }).exec(), { code: 'ENOHARDWARE' });
+
+  system.networkInterfaces = () => {
+    return { ...interfaces, en0: interfaces.en0.filter(({ family }) => family !== 'IPv4') };
+  };
+
+  await assert.rejects(otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR }).exec(), { code: 'ENOADDRESS' });
+});
+
+test('a UDP datagram goes to the port of the layer it carries, awaited or not', () => {
+  const wire = otw({ system: fakeSystem().system });
+  const portsOf = (builder) => {
+    const { src, dst } = builder.build().layers.UDP;
+    return { src, dst };
+  };
+
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ questions: [{ name: 'example.com' }] })), { src: 0, dst: 53 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp()), { src: 0, dst: 123 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '255.255.255.255' }).udp().dhcp()), { src: 68, dst: 67 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()), { src: 5353, dst: 5353 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp().payload({ data: Buffer.from('x') })), { src: 0, dst: 0 });
+  assert.deepEqual(portsOf(wire.packet().ipv4({ dst: '8.8.8.8' }).udp({ src: 7, dst: 5300 }).dns()), { src: 7, dst: 5300 });
+});
+
+test('an awaited UDP datagram leaves from a random ephemeral port unless one is written', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const query = () => wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ id: 1, questions: [{ name: 'example.com' }] });
+  const sources = new Set();
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { src, dst } = (await query()).layers.UDP;
+
+    assert.ok(src >= 49152 && src <= 65535, `${src}`);
+    assert.equal(dst, 53);
+    sources.add(src);
+  }
+
+  assert.ok(sources.size > 1);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp({ src: 5000 }).dns({ id: 1 })).layers.UDP.src, 5000);
+  assert.equal((await wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()).layers.UDP.src, 5353);
+  assert.equal(query().build().layers.UDP.src, 0);
+});
+
+test('a TCP segment opens a connection by default, and awaited it leaves from a random port with a random sequence number', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const described = wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ dst: 80 }).build().layers.TCP;
+
+  assert.equal(described.src, 0);
+  assert.equal(described.seq, 0);
+  assert.deepEqual({ ...described.flags }, { reserved: 0, cwr: 0, ece: 0, urg: 0, ack: 0, psh: 0, rst: 0, syn: 1, fin: 0 });
+
+  const first = (await wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ dst: 80 })).layers.TCP;
+  const second = (await wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ dst: 80 })).layers.TCP;
+
+  assert.ok(first.src >= 49152 && first.src <= 65535, `${first.src}`);
+  assert.ok(first.seq > 0);
+  assert.notEqual(first.seq, second.seq);
+  assert.equal(first.flags.syn, 1);
+  assert.equal(first.dst, 80);
+});
+
+test('what is written in a TCP segment is kept when awaited', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const segment = (await wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ src: 1234, dst: 80, seq: 7, flags: { ack: 1 } })).layers.TCP;
+
+  assert.equal(segment.src, 1234);
+  assert.equal(segment.seq, 7);
+  assert.equal(segment.flags.ack, 1);
+  assert.equal(segment.flags.syn, 0);
+});
+
+test('a DNS query asks for recursion by default and gets a random identifier when awaited', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const query = () => wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ questions: [{ name: 'example.com' }] });
+  const described = query().build().layers.DNS;
+
+  assert.equal(described.id, 0);
+  assert.equal(described.rd, 1);
+  assert.equal(wire.packet().udp().dns({ qr: 1 }).build().layers.DNS.rd, 0);
+  assert.equal(wire.packet().udp().dns({ rd: 0 }).build().layers.DNS.rd, 0);
+
+  const identifiers = new Set();
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    identifiers.add((await query()).layers.DNS.id);
+  }
+
+  assert.ok(identifiers.size > 1);
+  assert.ok(!identifiers.has(0));
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ id: 99 })).layers.DNS.id, 99);
+  assert.equal((await wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()).layers.MDNS.id, 0);
+});
+
+test('a DHCP message is a DHCP message without a single field written', () => {
+  const wire = otw({ system: fakeSystem().system });
+  const described = wire.packet().ipv4().udp().dhcp().build().layers.DHCP;
+
+  assert.equal(described.opCode, 1);
+  assert.equal(described.hardwareType, 1);
+  assert.equal(described.hardwareAddressLength, 6);
+  assert.equal(described.magicNumber, 0x63825363);
+  assert.equal(described.transactionId, 0);
+  assert.equal(described.clientHardwareAddress, '00:00:00:00:00:00');
+  assert.equal(wire.packet().udp().dhcp({ opCode: 2 }).build().layers.DHCP.opCode, 2);
+});
+
+test('an awaited DHCP request speaks as a host without an address, in the name of the interface', async () => {
+  const { system } = fakeSystem();
+  const interfaces = system.networkInterfaces();
+
+  system.networkInterfaces = () => {
+    return { ...interfaces, en0: interfaces.en0.filter(({ family }) => family !== 'IPv4') };
+  };
+
+  const wire = otw({ system });
+  const discover = () => wire.packet().ipv4().udp().dhcp({ options: [{ type: 53, value: Buffer.from([1]) }] });
+  const first = await discover();
+  const second = await discover();
+
+  assert.deepEqual(Object.keys(first.layers), ['Ethernet', 'IPv4', 'UDP', 'DHCP']);
+  assert.equal(first.iface.name, 'en0');
+  assert.equal(first.layers.Ethernet.src, OWN_MAC);
+  assert.equal(first.layers.Ethernet.dst, 'ff:ff:ff:ff:ff:ff');
+  assert.equal(first.layers.IPv4.src, '0.0.0.0');
+  assert.equal(first.layers.IPv4.dst, '255.255.255.255');
+  assert.equal(first.layers.UDP.src, 68);
+  assert.equal(first.layers.UDP.dst, 67);
+  assert.equal(first.layers.DHCP.clientHardwareAddress, OWN_MAC);
+  assert.ok(first.layers.DHCP.transactionId > 0);
+  assert.notEqual(first.layers.DHCP.transactionId, second.layers.DHCP.transactionId);
+});
+
+test('what is written in a DHCP request is kept when awaited', async () => {
+  const wire = otw({ system: fakeSystem().system });
+
+  const renewal = await wire.packet()
+    .ipv4({ src: OWN_ADDRESS, dst: GATEWAY })
+    .udp()
+    .dhcp({ transactionId: 0xdeadbeef, clientHardwareAddress: '11:11:11:11:11:11' });
+
+  assert.equal(renewal.layers.IPv4.src, OWN_ADDRESS);
+  assert.equal(renewal.layers.IPv4.dst, GATEWAY);
+  assert.equal(renewal.layers.Ethernet.dst, GATEWAY_MAC);
+  assert.equal(renewal.layers.DHCP.transactionId, 0xdeadbeef);
+  assert.equal(renewal.layers.DHCP.clientHardwareAddress, '11:11:11:11:11:11');
+});
+
+test('an awaited echo request gets a random identifier, on IPv4 and on IPv6', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const identifiersOf = async (describe, layerName) => {
+    const identifiers = new Set();
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      identifiers.add((await describe()).layers[layerName].toObject().id);
+    }
+
+    return identifiers;
+  };
+
+  const overIpv4 = await identifiersOf(() => wire.packet().ipv4({ dst: '8.8.8.8' }).icmp(), 'ICMP');
+  const overIpv6 = await identifiersOf(() => wire.packet().ipv6({ src: 'fe80::1' }).icmpv6(), 'ICMPv6');
+
+  assert.ok(overIpv4.size > 1);
+  assert.ok(overIpv6.size > 1);
+  assert.ok(!overIpv6.has(undefined));
+  assert.ok(!overIpv4.has(0));
+
+  assert.equal(wire.packet().ipv4({ dst: '8.8.8.8' }).icmp().build().layers.ICMP.toObject().id, 0);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).icmp({ id: 5, sequence: 2 })).layers.ICMP.toObject().id, 5);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).icmp({ type: 0 })).layers.ICMP.toObject().id, 0);
+});
+
+test('an awaited NTP request carries the time it was sent at', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const before = Date.now();
+  const request = await wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp();
+  const sentAt = request.layers.NTP.transmitTimestamp.getTime();
+
+  assert.ok(sentAt >= before && sentAt <= Date.now(), `${sentAt}`);
+  assert.equal(request.layers.UDP.dst, 123);
+
+  const written = new Date('2020-01-02T03:04:05.000Z');
+  const described = wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp();
+
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp({ transmitTimestamp: written })).layers.NTP.transmitTimestamp.getTime(), written.getTime());
+  assert.equal(described.build().layers.NTP.transmitTimestamp, null);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp({ src: 123 }).ntp({ mode: 4 })).layers.NTP.transmitTimestamp, null);
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';
