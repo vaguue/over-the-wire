@@ -65,8 +65,18 @@ if(NODE_SOURCE_DIR AND MSVC)
   endif()
 
   list(GET NODE_SNAPSHOT 0 NODE_SNAPSHOT)
-  target_sources(${PROJECT_NAME} PRIVATE ${NODE_SNAPSHOT})
-  set_source_files_properties(${NODE_SNAPSHOT} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+
+  file(GLOB_RECURSE NODE_PRECOMPILED_HEADERS "${NODE_SOURCE_DIR}/out/Release/node_pch.obj")
+  set(NODE_SNAPSHOT_PRECOMPILED_HEADER ${NODE_PRECOMPILED_HEADERS})
+  list(FILTER NODE_SNAPSHOT_PRECOMPILED_HEADER INCLUDE REGEX "/obj/node/")
+
+  if(NOT NODE_SNAPSHOT_PRECOMPILED_HEADER)
+    message(FATAL_ERROR "node_snapshot.obj needs the precompiled header object of the node target, and it is not among: ${NODE_PRECOMPILED_HEADERS}")
+  endif()
+
+  list(GET NODE_SNAPSHOT_PRECOMPILED_HEADER 0 NODE_SNAPSHOT_PRECOMPILED_HEADER)
+  target_sources(${PROJECT_NAME} PRIVATE ${NODE_SNAPSHOT} ${NODE_SNAPSHOT_PRECOMPILED_HEADER})
+  set_source_files_properties(${NODE_SNAPSHOT} ${NODE_SNAPSHOT_PRECOMPILED_HEADER} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 
   target_link_libraries(${PROJECT_NAME} PRIVATE ${NODE_ARCHIVES}
     advapi32 bcrypt crypt32 dbghelp delayimp gdi32 iphlpapi ole32 psapi shell32 shlwapi user32 userenv uuid winmm ws2_32
