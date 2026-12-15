@@ -399,6 +399,31 @@ test('what is written in a DHCP request is kept when awaited', async () => {
   assert.equal(renewal.layers.DHCP.clientHardwareAddress, '11:11:11:11:11:11');
 });
 
+test('an awaited echo request gets a random identifier, on IPv4 and on IPv6', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const identifiersOf = async (describe, layerName) => {
+    const identifiers = new Set();
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      identifiers.add((await describe()).layers[layerName].toObject().id);
+    }
+
+    return identifiers;
+  };
+
+  const overIpv4 = await identifiersOf(() => wire.packet().ipv4({ dst: '8.8.8.8' }).icmp(), 'ICMP');
+  const overIpv6 = await identifiersOf(() => wire.packet().ipv6({ src: 'fe80::1' }).icmpv6(), 'ICMPv6');
+
+  assert.ok(overIpv4.size > 1);
+  assert.ok(overIpv6.size > 1);
+  assert.ok(!overIpv6.has(undefined));
+  assert.ok(!overIpv4.has(0));
+
+  assert.equal(wire.packet().ipv4({ dst: '8.8.8.8' }).icmp().build().layers.ICMP.toObject().id, 0);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).icmp({ id: 5, sequence: 2 })).layers.ICMP.toObject().id, 5);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).icmp({ type: 0 })).layers.ICMP.toObject().id, 0);
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';
