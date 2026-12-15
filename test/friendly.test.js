@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PassThrough } from 'node:stream';
 import { inspect } from 'node:util';
 
-import otw, { Packet, Wire, icmp, arp, ethernet, dns, dhcp } from '#lib/index';
+import otw, { Packet, Wire, icmp, arp, ethernet, dns, dhcp, ntp } from '#lib/index';
 import { answerTo } from '#lib/answers';
 import { startRepl, keepSettledValue } from '#lib/cli/repl';
 import { SPIDER, PAINT, logo, banner } from '#lib/cli/logo';
@@ -136,6 +136,20 @@ test('the answer to a DHCP request carries its transaction, wherever it comes fr
   assert.equal(answerTo(discover)(offerToSomeoneElse), false);
   assert.equal(answerTo(discover)(anotherDiscover), false);
   assert.equal(answerTo(discover)(unrelated), false);
+});
+
+test('the answer to an NTP request repeats the time the request was sent at', () => {
+  const SERVER = '162.159.200.1';
+  const sentAt = new Date('2026-01-02T03:04:05.250Z');
+  const request = reparsed(packet().ipv4({ src: US, dst: SERVER }).udp({ src: 40000 }).ntp({ transmitTimestamp: sentAt }));
+  const reply = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: sentAt, transmitTimestamp: new Date() }));
+  const toAnotherRequest = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: new Date('2026-01-02T03:04:06.000Z') }));
+  const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: sentAt }));
+
+  assert.equal(answerTo(request)(reply), true);
+  assert.equal(answerTo(request)(toAnotherRequest), false);
+  assert.equal(answerTo(request)(fromSomeoneElse), false);
+  assert.equal(answerTo(request)(request), false);
 });
 
 test('the answer to an ARP request tells who has the address', () => {

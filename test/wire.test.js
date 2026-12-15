@@ -424,6 +424,23 @@ test('an awaited echo request gets a random identifier, on IPv4 and on IPv6', as
   assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).icmp({ type: 0 })).layers.ICMP.toObject().id, 0);
 });
 
+test('an awaited NTP request carries the time it was sent at', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const before = Date.now();
+  const request = await wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp();
+  const sentAt = request.layers.NTP.transmitTimestamp.getTime();
+
+  assert.ok(sentAt >= before && sentAt <= Date.now(), `${sentAt}`);
+  assert.equal(request.layers.UDP.dst, 123);
+
+  const written = new Date('2020-01-02T03:04:05.000Z');
+  const described = wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp();
+
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp().ntp({ transmitTimestamp: written })).layers.NTP.transmitTimestamp.getTime(), written.getTime());
+  assert.equal(described.build().layers.NTP.transmitTimestamp, null);
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp({ src: 123 }).ntp({ mode: 4 })).layers.NTP.transmitTimestamp, null);
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';
