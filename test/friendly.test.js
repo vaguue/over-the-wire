@@ -209,21 +209,16 @@ test('the shell keeps the settled value of a plain assignment', async () => {
   }
 });
 
-test('the logo is the spider of the project, drawn in block characters', () => {
-  const BLOCKS = / ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█/;
+test('the logo is the spider of the project, with an ink for every glyph', () => {
+  const GLYPHS = /^[ #*%+=&@:]*$/;
+  const INKS = /^[ kwcelmhERrqd]*$/;
   const width = SPIDER[0].length;
 
   assert.equal(SPIDER.length, PAINT.length);
   assert.ok(SPIDER.every(row => row.length === width));
   assert.ok(PAINT.every(row => row.length === width));
-  assert.ok(SPIDER.every(row => [...row].every(glyph => BLOCKS.source.includes(glyph))));
-  assert.ok(PAINT.every(row => /^[ kgr]*$/.test(row)));
-
-  const inks = PAINT.join('');
-
-  assert.ok(inks.includes('g'));
-  assert.ok(inks.includes('k'));
-  assert.ok(inks.includes('r'));
+  assert.ok(SPIDER.every(row => GLYPHS.test(row)));
+  assert.ok(PAINT.every(row => INKS.test(row)));
 
   SPIDER.forEach((row, rowIndex) => {
     [...row].forEach((glyph, column) => {
@@ -232,22 +227,39 @@ test('the logo is the spider of the project, drawn in block characters', () => {
   });
 });
 
-test('the banner shows the logo with or without colours', () => {
-  const plain = banner({ version: '1.2.3', iface: 'en0' });
-  const painted = banner({ version: '1.2.3', iface: 'en0', color: true });
-  const RED = '\x1b[31m';
-  const DIM = '\x1b[2m';
+test('the banner shows the logo with or without colours when the terminal has room for it', () => {
+  const WIDE = { columns: 120, rows: 40 };
+  const phrase = 'SYN. SYN. SYN.';
+  const plain = banner({ version: '1.2.3', iface: 'en0', phrase, ...WIDE });
+  const painted = banner({ version: '1.2.3', iface: 'en0', color: true, phrase, ...WIDE });
+  const ESCAPE = '\x1b[';
 
-  assert.ok(!plain.includes('\x1b['));
+  assert.ok(!plain.includes(ESCAPE));
   assert.deepEqual(logo().map(row => row.trimEnd()), plain.split('\n').map(line => line.slice(0, SPIDER[0].length).trimEnd()));
   assert.ok(plain.includes('over-the-wire 1.2.3'));
   assert.ok(plain.includes('on en0'));
+  assert.ok(plain.includes(phrase));
   assert.ok(plain.includes("p = wire.p.ipv4({ dst: 'github.com' }).icmp()"));
   assert.ok(plain.includes('r.ipv4.src'));
-  assert.ok(!banner({ version: '1.2.3' }).includes('on '));
-  assert.ok(painted.includes(RED));
-  assert.ok(painted.includes(DIM));
+  assert.ok(!banner({ version: '1.2.3', phrase, ...WIDE }).includes('on '));
+  assert.ok(painted.includes(ESCAPE));
   assert.equal(painted.split('\n').length, SPIDER.length);
+});
+
+test('the banner fits the terminal: a smaller spider in colour, no spider when there is no room', () => {
+  const phrase = 'SYN. SYN. SYN.';
+  const narrow = banner({ version: '1.2.3', iface: 'en0', phrase, columns: 80, rows: 24 });
+  const smaller = banner({ version: '1.2.3', iface: 'en0', color: true, phrase, columns: 80, rows: 24 });
+  const tiny = banner({ version: '1.2.3', iface: 'en0', color: true, phrase, columns: 40, rows: 10 });
+
+  assert.ok(!narrow.includes(SPIDER[0].trim()));
+  assert.ok(narrow.startsWith('over-the-wire 1.2.3  on en0'));
+  assert.ok(narrow.includes(phrase));
+  assert.ok(smaller.split('\n').length < SPIDER.length);
+  assert.ok(smaller.split('\n').length > narrow.split('\n').length);
+  assert.ok(smaller.includes('over-the-wire 1.2.3'));
+  assert.ok(tiny.includes('over-the-wire 1.2.3'));
+  assert.equal(tiny.split('\n').length, narrow.split('\n').length);
 });
 
 test('layers and the wire print as what they mean, not as what they are made of', () => {
