@@ -295,6 +295,34 @@ test('an awaited UDP datagram leaves from a random ephemeral port unless one is 
   assert.equal(query().build().layers.UDP.src, 0);
 });
 
+test('a TCP segment opens a connection by default, and awaited it leaves from a random port with a random sequence number', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const described = wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ dst: 80 }).build().layers.TCP;
+
+  assert.equal(described.src, 0);
+  assert.equal(described.seq, 0);
+  assert.deepEqual({ ...described.flags }, { reserved: 0, cwr: 0, ece: 0, urg: 0, ack: 0, psh: 0, rst: 0, syn: 1, fin: 0 });
+
+  const first = (await wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ dst: 80 })).layers.TCP;
+  const second = (await wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ dst: 80 })).layers.TCP;
+
+  assert.ok(first.src >= 49152 && first.src <= 65535, `${first.src}`);
+  assert.ok(first.seq > 0);
+  assert.notEqual(first.seq, second.seq);
+  assert.equal(first.flags.syn, 1);
+  assert.equal(first.dst, 80);
+});
+
+test('what is written in a TCP segment is kept when awaited', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const segment = (await wire.packet().ipv4({ dst: '8.8.8.8' }).tcp({ src: 1234, dst: 80, seq: 7, flags: { ack: 1 } })).layers.TCP;
+
+  assert.equal(segment.src, 1234);
+  assert.equal(segment.seq, 7);
+  assert.equal(segment.flags.ack, 1);
+  assert.equal(segment.flags.syn, 0);
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';
