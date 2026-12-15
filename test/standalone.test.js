@@ -230,6 +230,11 @@ test('install.sh puts the binary for this system in place and refuses one that d
     return;
   }
 
+  if (spawnSync('curl', ['--version']).error !== undefined) {
+    t.skip('install.sh downloads with curl, which is not installed here');
+    return;
+  }
+
   await inTemporaryDirectory(async (directory) => {
     const release = path.join(directory, 'release');
     const broken = path.join(directory, 'broken');
