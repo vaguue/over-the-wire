@@ -72,7 +72,7 @@ jobs:
           choco install wget --no-progress
           mkdir -p npcap
           wget "https://npcap.com/dist/npcap-sdk-1.13.zip"
-          unzip npcap-sdk-1.13.zip -d npcap
+          7z x npcap-sdk-1.13.zip -onpcap
         shell: bash
 
       # Npcap OEM is the only edition with a silent installer (/S). The download
@@ -356,7 +356,7 @@ jobs:
           choco install wget --no-progress
           mkdir -p npcap
           wget "https://npcap.com/dist/npcap-sdk-1.13.zip"
-          unzip npcap-sdk-1.13.zip -d npcap
+          7z x npcap-sdk-1.13.zip -onpcap
         shell: bash
 
       - name: Node.js build, cached between runs

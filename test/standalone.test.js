@@ -18,6 +18,8 @@ const NODE_COMMAND = [process.execPath, path.join(PACKAGE_ROOT, 'bin', 'otw.js')
 const STANDALONE = process.env.OVER_THE_WIRE_STANDALONE ?? path.join(PACKAGE_ROOT, 'build-standalone', 'cmake', 'otw');
 const SYSTEM = { darwin: 'macos', linux: 'linux' }[os.platform()];
 const ASSET = `otw-${SYSTEM}-${os.arch()}`;
+const LDD_VERSION = spawnSync('ldd', ['--version'], { encoding: 'utf8' });
+const USES_MUSL = SYSTEM === 'linux' && /musl/i.test(`${LDD_VERSION.stdout}${LDD_VERSION.stderr}`);
 
 const K6_STYLE_SCRIPT = `
   import otw, { icmp } from 'over-the-wire';
@@ -243,6 +245,15 @@ test('install.sh puts the binary for this system in place and refuses one that d
     };
 
     await servingFiles({ [`/good/${ASSET}`]: release, [`/bad/${ASSET}`]: broken }, async (origin) => {
+      if (USES_MUSL) {
+        const refusedOnMusl = await install(`${origin}/good`);
+
+        assert.equal(refusedOnMusl.status, 1);
+        assert.match(refusedOnMusl.stderr, /needs glibc, this system uses musl/);
+        assert.equal(fs.existsSync(path.join(installDirectory, 'otw')), false);
+        return;
+      }
+
       const installed = await install(`${origin}/good`);
 
       assert.equal(installed.status, 0, installed.stderr);
