@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PassThrough } from 'node:stream';
 import { inspect } from 'node:util';
 
-import otw, { Packet, Wire, icmp, arp, ethernet } from '#lib/index';
+import otw, { Packet, Wire, icmp, arp, ethernet, dns, dhcp, ntp } from '#lib/index';
 import { answerTo } from '#lib/answers';
 import { startRepl, keepSettledValue } from '#lib/cli/repl';
 import { SPIDER, PAINT, logo, banner } from '#lib/cli/logo';
@@ -106,6 +106,50 @@ test('the answer to a TCP or UDP packet comes back between the same ports', () =
   assert.equal(answerTo(query)(refused), true);
   assert.equal(answerTo(query)(echoed), true);
   assert.equal(answerTo(query)(synAck), false);
+});
+
+test('the answer to a DNS query carries its identifier', () => {
+  const RESOLVER = '8.8.8.8';
+  const question = { name: 'example.com', type: dns.TYPE_A };
+  const query = reparsed(packet().ipv4({ src: US, dst: RESOLVER }).udp({ src: 40000 }).dns({ id: 7, questions: [question] }));
+  const response = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
+  const toAnotherQuery = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 8, qr: 1, questions: [question] }));
+  const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
+  const refused = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).icmp({ type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE }));
+
+  assert.equal(answerTo(query)(response), true);
+  assert.equal(answerTo(query)(refused), true);
+  assert.equal(answerTo(query)(toAnotherQuery), false);
+  assert.equal(answerTo(query)(fromSomeoneElse), false);
+  assert.equal(answerTo(query)(query), false);
+});
+
+test('the answer to a DHCP request carries its transaction, wherever it comes from', () => {
+  const SERVER = '192.168.1.1';
+  const discover = reparsed(packet().ipv4({ src: '0.0.0.0', dst: '255.255.255.255' }).udp().dhcp({ transactionId: 0x1234 }));
+  const offer = reparsed(packet().ipv4({ src: SERVER, dst: '255.255.255.255' }).udp({ src: dhcp.SERVER_PORT, dst: dhcp.CLIENT_PORT }).dhcp({ opCode: dhcp.BOOT_REPLY, transactionId: 0x1234 }));
+  const offerToSomeoneElse = reparsed(packet().ipv4({ src: SERVER, dst: '255.255.255.255' }).udp({ src: dhcp.SERVER_PORT, dst: dhcp.CLIENT_PORT }).dhcp({ opCode: dhcp.BOOT_REPLY, transactionId: 0x9999 }));
+  const anotherDiscover = reparsed(packet().ipv4({ src: '0.0.0.0', dst: '255.255.255.255' }).udp().dhcp({ transactionId: 0x1234, hops: 1 }));
+  const unrelated = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: 67, dst: 68 }));
+
+  assert.equal(answerTo(discover)(offer), true);
+  assert.equal(answerTo(discover)(offerToSomeoneElse), false);
+  assert.equal(answerTo(discover)(anotherDiscover), false);
+  assert.equal(answerTo(discover)(unrelated), false);
+});
+
+test('the answer to an NTP request repeats the time the request was sent at', () => {
+  const SERVER = '162.159.200.1';
+  const sentAt = new Date('2026-01-02T03:04:05.250Z');
+  const request = reparsed(packet().ipv4({ src: US, dst: SERVER }).udp({ src: 40000 }).ntp({ transmitTimestamp: sentAt }));
+  const reply = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: sentAt, transmitTimestamp: new Date() }));
+  const toAnotherRequest = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: new Date('2026-01-02T03:04:06.000Z') }));
+  const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: ntp.PORT, dst: 40000 }).ntp({ mode: ntp.MODE_SERVER, originTimestamp: sentAt }));
+
+  assert.equal(answerTo(request)(reply), true);
+  assert.equal(answerTo(request)(toAnotherRequest), false);
+  assert.equal(answerTo(request)(fromSomeoneElse), false);
+  assert.equal(answerTo(request)(request), false);
 });
 
 test('the answer to an ARP request tells who has the address', () => {

@@ -1,4 +1,4 @@
-`dig`: a DNS query built packet by packet and sent straight to a resolver, with the answer section printed.
+`dig`: a DNS query sent straight to a resolver, with the answer section printed.
 
 ```javascript
 import otw, { dns } from 'over-the-wire';
@@ -7,26 +7,16 @@ const name = process.argv[2] ?? 'example.com';
 const resolver = process.argv[3] ?? '8.8.8.8';
 
 const wire = otw();
-const capture = await wire.capture(wire.filter().udp({ port: dns.PORT }));
-
-const id = Math.floor(Math.random() * 0xffff);
-const sourcePort = 40000 + Math.floor(Math.random() * 20000);
 
 const query = await wire.packet()
   .ipv4({ dst: resolver })
-  .udp({ src: sourcePort, dst: dns.PORT })
-  .dns({ id, rd: 1, questions: [{ name, type: dns.TYPE_A }] });
-
-const response = wire.filter()
-  .ipv4({ src: resolver })
-  .udp({ src: dns.PORT, dst: sourcePort })
-  .dns({ id });
+  .udp()
+  .dns({ questions: [{ name, type: dns.TYPE_A }] });
 
 const sentAt = Date.now();
-capture.write(query);
-const answer = await capture.expect(response, { timeout: 2000 });
+const answer = await wire.send(query).expect({ timeout: 2000 });
 
-if (answer === null) {
+if (answer === null || answer.layers.DNS === undefined) {
   console.log(';; no response from the resolver');
 }
 else {
@@ -39,7 +29,9 @@ else {
   }
 }
 
-capture.destroy();
+wire.close();
 ```
 
-The host has no socket on the source port, so it answers the resolver's reply with an ICMP "port unreachable". That is harmless here.
+- The query names only the resolver and the question. The UDP layer goes to port 53 because DNS follows it, and the query asks for recursion. Awaited, it leaves from a random port with a random identifier.
+- `expect()` without a filter waits for the answer to what was sent: a response from the resolver, between the same ports, with the identifier of the query. An ICMP error about the query ends the wait as well, and then there is no DNS layer in the answer.
+- The host has no socket on the source port, so it answers the resolver's reply with an ICMP "port unreachable". That is harmless here.
