@@ -323,6 +323,28 @@ test('what is written in a TCP segment is kept when awaited', async () => {
   assert.equal(segment.flags.syn, 0);
 });
 
+test('a DNS query asks for recursion by default and gets a random identifier when awaited', async () => {
+  const wire = otw({ system: fakeSystem().system });
+  const query = () => wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ questions: [{ name: 'example.com' }] });
+  const described = query().build().layers.DNS;
+
+  assert.equal(described.id, 0);
+  assert.equal(described.rd, 1);
+  assert.equal(wire.packet().udp().dns({ qr: 1 }).build().layers.DNS.rd, 0);
+  assert.equal(wire.packet().udp().dns({ rd: 0 }).build().layers.DNS.rd, 0);
+
+  const identifiers = new Set();
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    identifiers.add((await query()).layers.DNS.id);
+  }
+
+  assert.ok(identifiers.size > 1);
+  assert.ok(!identifiers.has(0));
+  assert.equal((await wire.packet().ipv4({ dst: '8.8.8.8' }).udp().dns({ id: 99 })).layers.DNS.id, 99);
+  assert.equal((await wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()).layers.MDNS.id, 0);
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';

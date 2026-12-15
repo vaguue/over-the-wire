@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PassThrough } from 'node:stream';
 import { inspect } from 'node:util';
 
-import otw, { Packet, Wire, icmp, arp, ethernet } from '#lib/index';
+import otw, { Packet, Wire, icmp, arp, ethernet, dns } from '#lib/index';
 import { answerTo } from '#lib/answers';
 import { startRepl, keepSettledValue } from '#lib/cli/repl';
 import { SPIDER, PAINT, logo, banner } from '#lib/cli/logo';
@@ -106,6 +106,22 @@ test('the answer to a TCP or UDP packet comes back between the same ports', () =
   assert.equal(answerTo(query)(refused), true);
   assert.equal(answerTo(query)(echoed), true);
   assert.equal(answerTo(query)(synAck), false);
+});
+
+test('the answer to a DNS query carries its identifier', () => {
+  const RESOLVER = '8.8.8.8';
+  const question = { name: 'example.com', type: dns.TYPE_A };
+  const query = reparsed(packet().ipv4({ src: US, dst: RESOLVER }).udp({ src: 40000 }).dns({ id: 7, questions: [question] }));
+  const response = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
+  const toAnotherQuery = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 8, qr: 1, questions: [question] }));
+  const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
+  const refused = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).icmp({ type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE }));
+
+  assert.equal(answerTo(query)(response), true);
+  assert.equal(answerTo(query)(refused), true);
+  assert.equal(answerTo(query)(toAnotherQuery), false);
+  assert.equal(answerTo(query)(fromSomeoneElse), false);
+  assert.equal(answerTo(query)(query), false);
 });
 
 test('the answer to an ARP request tells who has the address', () => {
