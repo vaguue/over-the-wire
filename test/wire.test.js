@@ -205,6 +205,62 @@ test('packets without an IP destination resolve to what was written', async () =
   assert.equal(calls.routes + calls.neighbours, 0);
 });
 
+test('an awaited ARP request gets the addresses of the interface and an Ethernet header', async () => {
+  const { system } = fakeSystem();
+  const pkt = await otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR });
+
+  assert.deepEqual(Object.keys(pkt.layers), ['Ethernet', 'ARP']);
+  assert.equal(pkt.layers.Ethernet.src, OWN_MAC);
+  assert.equal(pkt.layers.Ethernet.dst, 'ff:ff:ff:ff:ff:ff');
+  assert.equal(pkt.layers.Ethernet.type, 0x0806);
+  assert.equal(pkt.layers.ARP.hardwareSrc, OWN_MAC);
+  assert.equal(pkt.layers.ARP.protocolSrc, OWN_ADDRESS);
+  assert.equal(pkt.layers.ARP.protocolDst, NEIGHBOUR);
+  assert.equal(pkt.iface.name, 'en0');
+});
+
+test('what is written in an ARP packet is kept when awaited', async () => {
+  const { system } = fakeSystem();
+  const wire = otw({ system });
+
+  const spoofed = await wire.packet()
+    .ethernet({ dst: GATEWAY_MAC })
+    .arp({ opcode: 'who-has', hardwareSrc: '11:11:11:11:11:11', protocolSrc: '192.168.1.200', protocolDst: GATEWAY });
+
+  assert.equal(spoofed.layers.Ethernet.dst, GATEWAY_MAC);
+  assert.equal(spoofed.layers.Ethernet.src, OWN_MAC);
+  assert.equal(spoofed.layers.ARP.hardwareSrc, '11:11:11:11:11:11');
+  assert.equal(spoofed.layers.ARP.protocolSrc, '192.168.1.200');
+
+  const reply = await wire.packet().arp({ opcode: 'is-at', hardwareDst: NEIGHBOUR_MAC, protocolDst: NEIGHBOUR });
+
+  assert.equal(reply.layers.Ethernet.dst, NEIGHBOUR_MAC);
+  assert.equal(reply.layers.ARP.hardwareSrc, OWN_MAC);
+});
+
+test('without await an ARP packet is left as written', () => {
+  const { system, calls } = fakeSystem();
+  const pkt = otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR }).build();
+
+  assert.deepEqual(Object.keys(pkt.layers), ['ARP']);
+  assert.equal(pkt.layers.ARP.hardwareSrc, '00:00:00:00:00:00');
+  assert.equal(pkt.layers.ARP.protocolSrc, '0.0.0.0');
+  assert.equal(calls.routes, 0);
+});
+
+test('ARP cannot be resolved on an interface without a hardware address or without an IPv4 address', async () => {
+  const { system } = fakeSystem();
+  const interfaces = system.networkInterfaces();
+
+  await assert.rejects(otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: '10.8.0.9' }).exec(), { code: 'ENOHARDWARE' });
+
+  system.networkInterfaces = () => {
+    return { ...interfaces, en0: interfaces.en0.filter(({ family }) => family !== 'IPv4') };
+  };
+
+  await assert.rejects(otw({ system }).packet().arp({ opcode: 'who-has', protocolDst: NEIGHBOUR }).exec(), { code: 'ENOADDRESS' });
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';
