@@ -345,6 +345,60 @@ test('a DNS query asks for recursion by default and gets a random identifier whe
   assert.equal((await wire.packet().ipv4({ dst: '224.0.0.251' }).udp().mdns()).layers.MDNS.id, 0);
 });
 
+test('a DHCP message is a DHCP message without a single field written', () => {
+  const wire = otw({ system: fakeSystem().system });
+  const described = wire.packet().ipv4().udp().dhcp().build().layers.DHCP;
+
+  assert.equal(described.opCode, 1);
+  assert.equal(described.hardwareType, 1);
+  assert.equal(described.hardwareAddressLength, 6);
+  assert.equal(described.magicNumber, 0x63825363);
+  assert.equal(described.transactionId, 0);
+  assert.equal(described.clientHardwareAddress, '00:00:00:00:00:00');
+  assert.equal(wire.packet().udp().dhcp({ opCode: 2 }).build().layers.DHCP.opCode, 2);
+});
+
+test('an awaited DHCP request speaks as a host without an address, in the name of the interface', async () => {
+  const { system } = fakeSystem();
+  const interfaces = system.networkInterfaces();
+
+  system.networkInterfaces = () => {
+    return { ...interfaces, en0: interfaces.en0.filter(({ family }) => family !== 'IPv4') };
+  };
+
+  const wire = otw({ system });
+  const discover = () => wire.packet().ipv4().udp().dhcp({ options: [{ type: 53, value: Buffer.from([1]) }] });
+  const first = await discover();
+  const second = await discover();
+
+  assert.deepEqual(Object.keys(first.layers), ['Ethernet', 'IPv4', 'UDP', 'DHCP']);
+  assert.equal(first.iface.name, 'en0');
+  assert.equal(first.layers.Ethernet.src, OWN_MAC);
+  assert.equal(first.layers.Ethernet.dst, 'ff:ff:ff:ff:ff:ff');
+  assert.equal(first.layers.IPv4.src, '0.0.0.0');
+  assert.equal(first.layers.IPv4.dst, '255.255.255.255');
+  assert.equal(first.layers.UDP.src, 68);
+  assert.equal(first.layers.UDP.dst, 67);
+  assert.equal(first.layers.DHCP.clientHardwareAddress, OWN_MAC);
+  assert.ok(first.layers.DHCP.transactionId > 0);
+  assert.notEqual(first.layers.DHCP.transactionId, second.layers.DHCP.transactionId);
+});
+
+test('what is written in a DHCP request is kept when awaited', async () => {
+  const wire = otw({ system: fakeSystem().system });
+
+  const renewal = await wire.packet()
+    .ipv4({ src: OWN_ADDRESS, dst: GATEWAY })
+    .udp()
+    .dhcp({ transactionId: 0xdeadbeef, clientHardwareAddress: '11:11:11:11:11:11' });
+
+  assert.equal(renewal.layers.IPv4.src, OWN_ADDRESS);
+  assert.equal(renewal.layers.IPv4.dst, GATEWAY);
+  assert.equal(renewal.layers.Ethernet.dst, GATEWAY_MAC);
+  assert.equal(renewal.layers.DHCP.transactionId, 0xdeadbeef);
+  assert.equal(renewal.layers.DHCP.clientHardwareAddress, '11:11:11:11:11:11');
+});
+
 test('registered layers join both builders', async () => {
   class Heartbeat {
     name = 'Heartbeat';

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PassThrough } from 'node:stream';
 import { inspect } from 'node:util';
 
-import otw, { Packet, Wire, icmp, arp, ethernet, dns } from '#lib/index';
+import otw, { Packet, Wire, icmp, arp, ethernet, dns, dhcp } from '#lib/index';
 import { answerTo } from '#lib/answers';
 import { startRepl, keepSettledValue } from '#lib/cli/repl';
 import { SPIDER, PAINT, logo, banner } from '#lib/cli/logo';
@@ -122,6 +122,20 @@ test('the answer to a DNS query carries its identifier', () => {
   assert.equal(answerTo(query)(toAnotherQuery), false);
   assert.equal(answerTo(query)(fromSomeoneElse), false);
   assert.equal(answerTo(query)(query), false);
+});
+
+test('the answer to a DHCP request carries its transaction, wherever it comes from', () => {
+  const SERVER = '192.168.1.1';
+  const discover = reparsed(packet().ipv4({ src: '0.0.0.0', dst: '255.255.255.255' }).udp().dhcp({ transactionId: 0x1234 }));
+  const offer = reparsed(packet().ipv4({ src: SERVER, dst: '255.255.255.255' }).udp({ src: dhcp.SERVER_PORT, dst: dhcp.CLIENT_PORT }).dhcp({ opCode: dhcp.BOOT_REPLY, transactionId: 0x1234 }));
+  const offerToSomeoneElse = reparsed(packet().ipv4({ src: SERVER, dst: '255.255.255.255' }).udp({ src: dhcp.SERVER_PORT, dst: dhcp.CLIENT_PORT }).dhcp({ opCode: dhcp.BOOT_REPLY, transactionId: 0x9999 }));
+  const anotherDiscover = reparsed(packet().ipv4({ src: '0.0.0.0', dst: '255.255.255.255' }).udp().dhcp({ transactionId: 0x1234, hops: 1 }));
+  const unrelated = reparsed(packet().ipv4({ src: SERVER, dst: US }).udp({ src: 67, dst: 68 }));
+
+  assert.equal(answerTo(discover)(offer), true);
+  assert.equal(answerTo(discover)(offerToSomeoneElse), false);
+  assert.equal(answerTo(discover)(anotherDiscover), false);
+  assert.equal(answerTo(discover)(unrelated), false);
 });
 
 test('the answer to an ARP request tells who has the address', () => {
