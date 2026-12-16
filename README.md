@@ -77,6 +77,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`dig`](./recipes/dig.md)
 - [`dns-sd -B`](./recipes/mdns.md)
 - [`arping`](./recipes/arping.md)
+- [`arp-scan`](./recipes/arp-scan.md)
 - [`tcpdump`](./recipes/tcpdump.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
 - [`netstat -tulpn`](./recipes/netstat.md)

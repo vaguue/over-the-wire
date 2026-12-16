@@ -14,6 +14,9 @@
   "arping": {
     "title": "arping"
   },
+  "arp-scan": {
+    "title": "arp-scan"
+  },
   "tcpdump": {
     "title": "tcpdump"
   },

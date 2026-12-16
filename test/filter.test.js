@@ -151,9 +151,33 @@ test('expect resolves with the next matching packet, in order, or null on timeou
   assert.equal(await device.expect(fromServer, { timeout: 30 }), null);
 
   const stillWaiting = device.expect(fromServer, { timeout: 200 });
-  await assert.rejects(device.expect(toServer), /still waiting/);
   device.push(udpPacket({ src: '10.0.0.2', dst: '10.0.0.1' }));
   assert.notEqual(await stillWaiting, null);
+});
+
+test('several expect() wait on one stream at once, and each packet goes to one of them', async () => {
+  const device = new FakeDevice();
+  const fromPort = port => new FilterBuilder().udp({ src: port });
+  const reply = port => udpPacket({ src: '10.0.0.2', dst: '10.0.0.1', sport: port, dport: 1111 });
+
+  const first = device.expect(fromPort(1001), { timeout: 500 });
+  const second = device.expect(fromPort(1002), { timeout: 500 });
+  const unanswered = device.expect(fromPort(1003), { timeout: 30 });
+  const sameAsFirst = device.expect(fromPort(1001), { timeout: 500 });
+
+  device.push(reply(1002));
+  device.push(reply(1001));
+
+  assert.equal((await second).layers.UDP.src, 1002);
+  assert.equal((await first).layers.UDP.src, 1001);
+  assert.equal(await unanswered, null);
+
+  device.push(reply(1001));
+  assert.equal((await sameAsFirst).layers.UDP.src, 1001);
+
+  device.push(reply(1004));
+  assert.equal(await device.expect(fromPort(1003), { timeout: 30 }), null);
+  assert.equal((await device.expect(fromPort(1004), { timeout: 30 })).layers.UDP.src, 1004);
 });
 
 const fakeSystem = () => {
