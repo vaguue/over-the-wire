@@ -33,19 +33,13 @@ Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and
 
 ## Installation
 
+### Node.js
+
 ```bash
 npm install over-the-wire --save
 ```
 
 ### Single executable
-
-`otw` also exists as one executable with Node.js inside, for machines where installing Node.js is not an option.
-
-| | |
-|---|---|
-| Linux | x64 or arm64, glibc 2.28 or newer. Nothing else has to be installed. |
-| macOS | arm64 or x64. Nothing else has to be installed. |
-| Windows | x64. Capturing and sending need [Npcap](https://npcap.com) installed; without it the shell and `otw docs` still run. |
 
 On Linux and macOS:
 
