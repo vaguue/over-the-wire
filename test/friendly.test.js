@@ -21,6 +21,14 @@ const reparsed = (built) => {
   return new Packet({ buffer: built.buffer, iface: ETHERNET });
 };
 
+const QUOTED_LENGTH = 28;
+
+const errorAbout = (original, { from, type, code = 0 }) => {
+  const quoted = Buffer.from(original.layers.IPv4.buffer.subarray(0, QUOTED_LENGTH));
+
+  return reparsed(packet().ipv4({ src: from, dst: US }).icmp({ type, code }).payload({ data: quoted }));
+};
+
 const fakeSystem = () => {
   const lookups = [];
 
@@ -80,13 +88,21 @@ test('the answer to an echo request is its reply, or an error report about it', 
   const reply = reparsed(packet().ipv4({ src: THEM, dst: US }).icmp({ type: icmp.ECHO_REPLY, id: 7, sequence: 3 }));
   const otherSequence = reparsed(packet().ipv4({ src: THEM, dst: US }).icmp({ type: icmp.ECHO_REPLY, id: 7, sequence: 4 }));
   const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).icmp({ type: icmp.ECHO_REPLY, id: 7, sequence: 3 }));
-  const expiredOnTheWay = reparsed(packet().ipv4({ src: '10.9.9.9', dst: US }).icmp({ type: icmp.TIME_EXCEEDED }));
+  const anotherRequest = reparsed(packet().ipv4({ src: US, dst: THEM }).icmp({ type: icmp.ECHO_REQUEST, id: 7, sequence: 4 }));
+  const refusedProbe = reparsed(packet().ipv4({ src: US, dst: ROUTER }).udp({ src: 40000, dst: 9 }));
+  const expiredOnTheWay = errorAbout(request, { from: '10.9.9.9', type: icmp.TIME_EXCEEDED });
+  const anotherExpired = errorAbout(anotherRequest, { from: '10.9.9.9', type: icmp.TIME_EXCEEDED });
+  const aboutSomethingElse = errorAbout(refusedProbe, { from: ROUTER, type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE });
+  const quotingNothing = reparsed(packet().ipv4({ src: '10.9.9.9', dst: US }).icmp({ type: icmp.TIME_EXCEEDED }));
   const unrelated = reparsed(packet().ipv4({ src: THEM, dst: US }).udp({ src: 53, dst: 40000 }));
 
   assert.equal(isAnswer(reply), true);
   assert.equal(isAnswer(otherSequence), false);
   assert.equal(isAnswer(fromSomeoneElse), false);
   assert.equal(isAnswer(expiredOnTheWay), true);
+  assert.equal(isAnswer(anotherExpired), false);
+  assert.equal(isAnswer(aboutSomethingElse), false);
+  assert.equal(isAnswer(quotingNothing), false);
   assert.equal(isAnswer(unrelated), false);
   assert.equal(isAnswer(request), false);
 });
@@ -100,10 +116,13 @@ test('the answer to a TCP or UDP packet comes back between the same ports', () =
   assert.equal(answerTo(syn)(otherConnection), false);
 
   const query = reparsed(packet().ipv4({ src: US, dst: '8.8.8.8' }).udp({ src: 40000, dst: 9 }));
-  const refused = reparsed(packet().ipv4({ src: '8.8.8.8', dst: US }).icmp({ type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE }));
+  const toAnotherPort = reparsed(packet().ipv4({ src: US, dst: '8.8.8.8' }).udp({ src: 40000, dst: 10 }));
+  const refused = errorAbout(query, { from: '8.8.8.8', type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE });
+  const anotherRefused = errorAbout(toAnotherPort, { from: '8.8.8.8', type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE });
   const echoed = reparsed(packet().ipv4({ src: '8.8.8.8', dst: US }).udp({ src: 9, dst: 40000 }));
 
   assert.equal(answerTo(query)(refused), true);
+  assert.equal(answerTo(query)(anotherRefused), false);
   assert.equal(answerTo(query)(echoed), true);
   assert.equal(answerTo(query)(synAck), false);
 });
@@ -115,7 +134,7 @@ test('the answer to a DNS query carries its identifier', () => {
   const response = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
   const toAnotherQuery = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 8, qr: 1, questions: [question] }));
   const fromSomeoneElse = reparsed(packet().ipv4({ src: '1.1.1.1', dst: US }).udp({ src: dns.PORT, dst: 40000 }).dns({ id: 7, qr: 1, questions: [question] }));
-  const refused = reparsed(packet().ipv4({ src: RESOLVER, dst: US }).icmp({ type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE }));
+  const refused = errorAbout(query, { from: RESOLVER, type: icmp.DESTINATION_UNREACHABLE, code: icmp.CODE_PORT_UNREACHABLE });
 
   assert.equal(answerTo(query)(response), true);
   assert.equal(answerTo(query)(refused), true);
@@ -163,6 +182,19 @@ test('the answer to an ARP request tells who has the address', () => {
   assert.equal(answerTo(whoHas)(isAt), true);
   assert.equal(answerTo(whoHas)(someoneElse), false);
   assert.equal(answerTo(whoHas)(whoHas), false);
+});
+
+test('an ARP packet is a request unless it says otherwise, and an operation that does not exist is refused', () => {
+  const unsaid = reparsed(packet().arp({ protocolSrc: US, protocolDst: ROUTER }));
+  const isAt = reparsed(packet().arp({ opcode: arp.IS_AT, protocolSrc: ROUTER, protocolDst: US }));
+  const unrelated = reparsed(packet().ipv4({ src: THEM, dst: US }).tcp({ src: 993, dst: 51112 }));
+
+  assert.equal(unsaid.layers.ARP.opcode, arp.WHO_HAS);
+  assert.equal(answerTo(unsaid)(isAt), true);
+  assert.equal(answerTo(unsaid)(unrelated), false);
+  assert.equal(reparsed(packet().arp({ opcode: 2 })).layers.ARP.opcode, arp.IS_AT);
+
+  assert.throws(() => packet().arp({ opcode: 'who-is' }).buffer, { code: 'EINVAL', message: /'who-has' or 'is-at', not "who-is"/ });
 });
 
 test('send().expect() without a filter waits for the answer to what was sent', async () => {
