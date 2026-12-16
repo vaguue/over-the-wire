@@ -53,16 +53,6 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.ps1 | iex
 ```
 
-To check the installation:
-
-```
-$ otw --version
-$ sudo otw
-otw> r = wire.w(wire.p.ipv4({ dst: 'github.com' }).icmp()).ex()
-```
-
-It is the same command with the same API: the shell, the script runner and `otw docs`. `import ... from 'over-the-wire'` resolves to what is inside the executable. `otw update`, or `.update` in the shell, replaces it with the latest release.
-
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
 
