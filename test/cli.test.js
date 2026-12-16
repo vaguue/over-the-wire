@@ -188,7 +188,7 @@ test('the shell settles what is typed before printing it', async () => {
 
   Wire.defaults.iface = null;
 
-  for (const name of ['wire', 'otw', 'docs', 'ports', 'pcap', 'icmp', 'dns', 'tcp', 'udp']) {
+  for (const name of ['wire', 'otw', 'docs', 'ports', 'glob', 'pcap', 'icmp', 'dns', 'tcp', 'udp']) {
     delete globalThis[name];
   }
 });
