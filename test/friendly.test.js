@@ -184,6 +184,19 @@ test('the answer to an ARP request tells who has the address', () => {
   assert.equal(answerTo(whoHas)(whoHas), false);
 });
 
+test('an ARP packet is a request unless it says otherwise, and an operation that does not exist is refused', () => {
+  const unsaid = reparsed(packet().arp({ protocolSrc: US, protocolDst: ROUTER }));
+  const isAt = reparsed(packet().arp({ opcode: arp.IS_AT, protocolSrc: ROUTER, protocolDst: US }));
+  const unrelated = reparsed(packet().ipv4({ src: THEM, dst: US }).tcp({ src: 993, dst: 51112 }));
+
+  assert.equal(unsaid.layers.ARP.opcode, arp.WHO_HAS);
+  assert.equal(answerTo(unsaid)(isAt), true);
+  assert.equal(answerTo(unsaid)(unrelated), false);
+  assert.equal(reparsed(packet().arp({ opcode: 2 })).layers.ARP.opcode, arp.IS_AT);
+
+  assert.throws(() => packet().arp({ opcode: 'who-is' }).buffer, { code: 'EINVAL', message: /'who-has' or 'is-at', not "who-is"/ });
+});
+
 test('send().expect() without a filter waits for the answer to what was sent', async () => {
   const { system } = fakeSystem();
   let device;
