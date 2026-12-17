@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { Wire, protocols } from '#lib/index';
-import { main, packageVersion } from '#lib/cli/main';
+import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
@@ -36,6 +36,9 @@ const recordingHandlers = () => {
     printPorts: () => {
       calls.push(['ports']);
     },
+    drawTopology: (request) => {
+      calls.push(['topology', request]);
+    },
   };
 };
 
@@ -49,6 +52,7 @@ test('arguments before the first positional belong to otw, the rest to the scrip
   await main(['docs'], handlers);
   await main(['ports'], handlers);
   await main(['-i', 'hci0', 'docs', 'socket'], handlers);
+  await main(['topology', 'capture.pcapng'], handlers);
 
   assert.deepEqual(handlers.calls, [
     ['script', { iface: 'en0', file: 'script.js', scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
@@ -58,6 +62,7 @@ test('arguments before the first positional belong to otw, the rest to the scrip
     ['docs', { protocol: undefined, iface: null }],
     ['ports'],
     ['docs', { protocol: 'socket', iface: 'hci0' }],
+    ['topology', { file: 'capture.pcapng' }],
   ]);
 
   await assert.rejects(main(['--nope'], handlers), { code: 'EUSAGE' });
@@ -197,4 +202,80 @@ test('the banner carries the version, and the interface when one is bound', () =
   assert.ok(banner({ version: '1.2.3', iface: null }).includes('over-the-wire 1.2.3'));
   assert.ok(banner({ version: '1.2.3', iface: 'en0' }).includes('on en0'));
   assert.ok(!banner({ version: '1.2.3', iface: null }).includes('on '));
+});
+
+test('otw topology draws a capture file, and says what it needs without one', async () => {
+  const output = new PassThrough();
+  const written = [];
+
+  output.columns = 100;
+  output.on('data', (chunk) => {
+    written.push(chunk.toString());
+  });
+
+  await drawTopology({ file: 'misc/traceroute/traceroute.pcapng', output });
+
+  assert.ok(written.join('').startsWith('Network\n'));
+  assert.ok(written.join('').includes('192.168.1.1  router  70:0b:01:41:6b:45'));
+
+  await assert.rejects(main(['topology']), { code: 'EUSAGE', message: /needs a capture file/ });
+});
+
+test('what is logged while a line is being typed goes above it, and the line comes back', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const printed = [];
+  const log = console.log;
+
+  input.isTTY = true;
+  input.setRawMode = () => {};
+  output.isTTY = true;
+  output.columns = 80;
+  output.rows = 24;
+
+  output.on('data', (chunk) => {
+    printed.push(chunk.toString());
+  });
+
+  console.log = (...values) => {
+    output.write(`${values.join(' ')}\n`);
+  };
+
+  const pause = () => new Promise(resolve => setTimeout(resolve, 30));
+  const { server, session, finished } = startRepl({ iface: 'lo0', version: '0.0.0', input, output, prompt: 'otw> ' });
+
+  try {
+    await pause();
+    printed.length = 0;
+
+    input.write('wire.ifa');
+    await pause();
+    console.log('a packet arrived');
+    await pause();
+
+    const whileTyping = printed.join('');
+
+    assert.match(whileTyping, /^wire\.ifa[\s\S]*\x1b\[1G\x1b\[0Ja packet arrived\n\x1b\[1G\x1b\[0Jotw> wire\.ifa/);
+    assert.equal(server.line, 'wire.ifa');
+
+    printed.length = 0;
+    input.write('ce; console.log("from the line itself"); 5\n');
+    await pause();
+
+    const whileRunning = printed.join('');
+
+    assert.ok(whileRunning.includes('from the line itself\n'));
+    assert.equal(whileRunning.split('otw> ').length, 2);
+    assert.equal(session.wire.topology.packets, 0);
+  }
+  finally {
+    input.write('.exit\n');
+    await finished;
+    console.log = log;
+    Wire.defaults.iface = null;
+
+    for (const name of ['wire', 'otw', 'docs', 'ports', 'glob', 'pcap', 'icmp', 'dns', 'tcp', 'udp']) {
+      delete globalThis[name];
+    }
+  }
 });
