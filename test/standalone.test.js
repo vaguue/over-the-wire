@@ -130,30 +130,48 @@ const runsScriptsWithADefaultExport = async (command) => {
     assert.equal(refused.stdout, '');
     assert.match(refused.stderr, /elsewhere\.mjs supports plan9, this system is/);
 
-    const bare = path.join(directory, 'arping.mjs');
+    const severalFunctions = path.join(directory, 'several.mjs');
 
-    fs.writeFileSync(bare, [
-      'function arping(wire, args) {',
-      "  const probe = wire.packet().ipv4({ src: '10.0.0.1', dst: args[0] }).icmp();",
-      '  console.log(JSON.stringify({ target: args[0], iface: wire.iface, bytes: probe.buffer.length, hasNamespace: typeof icmp }));',
+    fs.writeFileSync(severalFunctions, [
+      'export function helper() {',
+      '  console.log("helper ran");',
       '}',
-      "arping.options = { supported_os: ['linux', 'mac'] };",
+      'function another() {',
+      '  console.log("another ran");',
+      '}',
+      'export default function (wire, args) {',
+      '  console.log(`default ran for ${args[0]} on ${wire.iface}`);',
+      '}',
     ].join('\n'));
 
-    const ranBare = await runCommand(command, ['-i', 'lo0', bare, '--', '8.8.8.8']);
+    const ranTheDefault = await runCommand(command, ['-i', 'lo0', severalFunctions, '--', '8.8.8.8']);
 
-    assert.equal(ranBare.status, 0, ranBare.stderr);
-    assert.deepEqual(JSON.parse(ranBare.stdout), { target: '8.8.8.8', iface: 'lo0', bytes: 36, hasNamespace: 'object' });
+    assert.equal(ranTheDefault.status, 0, ranTheDefault.stderr);
+    assert.equal(ranTheDefault.stdout.trim(), 'default ran for 8.8.8.8 on lo0');
 
-    const bareElsewhere = path.join(directory, 'nowhere.mjs');
+    const nothingExported = path.join(directory, 'arping.mjs');
 
-    fs.writeFileSync(bareElsewhere, 'function nowhere() { console.log("ran"); }\nnowhere.options = { supported_os: ["plan9"] };\n');
+    fs.writeFileSync(nothingExported, [
+      'function arping(wire, args) {',
+      '  console.log("a function that is not exported ran");',
+      '}',
+      "arping.options = { supported_os: ['plan9'] };",
+      'console.log(`plain script, wire is ${typeof wire}`);',
+    ].join('\n'));
 
-    const refusedBare = await runCommand(command, [bareElsewhere]);
+    const ranAsPlainScript = await runCommand(command, ['-i', 'lo0', nothingExported, '--', '8.8.8.8']);
 
-    assert.equal(refusedBare.status, 1);
-    assert.equal(refusedBare.stdout, '');
-    assert.match(refusedBare.stderr, /nowhere\.mjs supports plan9, this system is/);
+    assert.equal(ranAsPlainScript.status, 0, ranAsPlainScript.stderr);
+    assert.equal(ranAsPlainScript.stdout.trim(), 'plain script, wire is object');
+
+    const notAFunction = path.join(directory, 'settings.mjs');
+
+    fs.writeFileSync(notAFunction, 'export default { target: "8.8.8.8" };\n');
+
+    const refusedDefault = await runCommand(command, [notAFunction]);
+
+    assert.equal(refusedDefault.status, 1);
+    assert.match(refusedDefault.stderr, /^otw: settings\.mjs exports object by default: a script exports the function to run/);
   });
 };
 
