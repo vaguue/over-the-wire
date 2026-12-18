@@ -2,7 +2,9 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { Duplex } from 'node:stream';
 
-import otw, { Packet, FilterBuilder, BpfFilter } from '#lib/index';
+import os from 'node:os';
+
+import otw, { Packet, FilterBuilder, BpfFilter, Pcap } from '#lib/index';
 import { installExpect } from '#lib/expect';
 
 const ETHERNET = { linktype: 1 };
@@ -271,7 +273,66 @@ test('capture takes a filter and compiles it when it can', async () => {
 
   const inProcessOnly = await wire.capture(wire.filter().ipv4({ id: 7 }));
   assert.equal(inProcessOnly.options.filter, undefined);
+  assert.equal(inProcessOnly.options.accepts(udpPacket()), false);
+  assert.equal(compiled.options.accepts, undefined);
 
   const withOptions = await wire.capture({ iface: 'en5', filter: 'icmp' });
   assert.deepEqual(withOptions.options, { iface: 'en5', filter: 'icmp' });
+});
+
+const dnsQuery = (name) => {
+  const built = new Packet({ iface: ETHERNET })
+    .ethernet({ src: 'aa:aa:aa:aa:aa:01', dst: 'aa:aa:aa:aa:aa:02' })
+    .ipv4({ src: '10.0.0.1', dst: '10.0.0.53' })
+    .udp({ src: 40000, dst: 53 })
+    .dns({ questions: [{ name }] });
+
+  return new Packet({ buffer: built.buffer, iface: ETHERNET });
+};
+
+test('a capture with a filter the kernel cannot run gives only the packets the filter matches', async () => {
+  const system = fakeSystem();
+  const wire = otw({ system });
+
+  const anyDns = await wire.capture(wire.filter().dns());
+  const oneName = await wire.capture({ filter: wire.filter().dns({ questions: (questions) => questions.some(({ name }) => name === 'example.com') }) });
+
+  assert.equal(anyDns.options.filter, undefined);
+  assert.equal(anyDns.options.accepts(dnsQuery('example.com')), true);
+  assert.equal(anyDns.options.accepts(udpPacket()), false);
+  assert.equal(anyDns.options.accepts(tcpSyn()), false);
+  assert.equal(oneName.options.accepts(dnsQuery('example.com')), true);
+  assert.equal(oneName.options.accepts(dnsQuery('example.org')), false);
+});
+
+test('a live device delivers only the packets it accepts', async () => {
+  const [loopback] = Object.entries(os.networkInterfaces()).find(([, entries]) => entries.some(entry => entry.internal));
+
+  class DeviceThatIsNeverOpened extends Pcap.LiveDevice {
+    _construct(constructed) {
+      constructed();
+    }
+  }
+
+  const device = new DeviceThatIsNeverOpened({ iface: loopback, accepts: (packet) => packet.layers.DNS !== undefined });
+  const delivered = [];
+
+  device._ifaceCached = ETHERNET;
+  device.capturing = true;
+
+  device.on('data', (packet) => {
+    delivered.push(packet);
+  });
+
+  for (const packet of [udpPacket(), dnsQuery('example.com'), tcpSyn(), dnsQuery('example.org')]) {
+    device.options.push(packet.buffer);
+  }
+
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
+  device.destroy();
+
+  assert.deepEqual(delivered.map(packet => packet.layers.DNS.questions[0].name), ['example.com', 'example.org']);
 });

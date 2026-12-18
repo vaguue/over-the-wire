@@ -266,7 +266,8 @@ test('what the system cannot do with Bluetooth is a rejection with a reason', as
 
   await onLinux.capture(onLinux.filter().att());
 
-  assert.deepEqual(opened, [{ iface: 'bluetooth2' }]);
+  assert.deepEqual(opened.map(({ iface, filter }) => ({ iface, filter })), [{ iface: 'bluetooth2', filter: undefined }]);
+  assert.equal(typeof opened[0].accepts, 'function');
 
   const withoutAdapter = otw({
     iface: 'bluetooth0',
