@@ -36,6 +36,9 @@ const recordingHandlers = () => {
     printPorts: () => {
       calls.push(['ports']);
     },
+    changeMac: (request) => {
+      calls.push(['mac', request]);
+    },
   };
 };
 

@@ -31,7 +31,7 @@ const compilesAndAgrees = (filter, packet, expected) => {
   const compiled = new BpfFilter(expression);
 
   assert.equal(compiled.match(packet), expected, `kernel filter "${expression}"`);
-  assert.equal(filter.matches(packet), expected, `in-process "${expression}"`);
+  assert.equal(filter.test(packet), expected, `in-process "${expression}"`);
 };
 
 test('filters mirror the packet builder', () => {
@@ -85,8 +85,8 @@ test('or, not and raw expressions compose', () => {
   compilesAndAgrees(withRaw, udpPacket(), true);
 
   const fromString = FilterBuilder.from('udp dst port 51820');
-  assert.equal(fromString.matches(udpPacket()), true);
-  assert.equal(fromString.matches(tcpSyn()), false);
+  assert.equal(fromString.test(udpPacket()), true);
+  assert.equal(fromString.test(tcpSyn()), false);
 });
 
 test('fields a capture filter cannot express still match in process', () => {
@@ -94,11 +94,11 @@ test('fields a capture filter cannot express still match in process', () => {
 
   assert.equal(filter.expressible, false);
   assert.throws(() => filter.toString(), { code: 'ENOTEXPRESSIBLE' });
-  assert.equal(filter.matches(udpPacket()), true);
+  assert.equal(filter.test(udpPacket()), true);
 
   assert.equal(new FilterBuilder().ipv4({ src: '10.0.0.1' }).expressible, true);
   assert.equal(new FilterBuilder().toString(), '');
-  assert.equal(new FilterBuilder().matches(udpPacket()), true);
+  assert.equal(new FilterBuilder().test(udpPacket()), true);
 });
 
 test('addresses compare by value', () => {
@@ -108,9 +108,9 @@ test('addresses compare by value', () => {
     .udp({ src: 1, dst: 2 });
   const packet = new Packet({ buffer: built.buffer, iface: ETHERNET });
 
-  assert.equal(new FilterBuilder().ethernet({ src: 'aa:bb:cc:00:00:01' }).matches(packet), true);
-  assert.equal(new FilterBuilder().ipv6({ src: '2001:0db8:0000::0001' }).matches(packet), true);
-  assert.equal(new FilterBuilder().ipv6({ host: '2001:db8::3' }).matches(packet), false);
+  assert.equal(new FilterBuilder().ethernet({ src: 'aa:bb:cc:00:00:01' }).test(packet), true);
+  assert.equal(new FilterBuilder().ipv6({ src: '2001:0db8:0000::0001' }).test(packet), true);
+  assert.equal(new FilterBuilder().ipv6({ host: '2001:db8::3' }).test(packet), false);
 });
 
 class FakeDevice extends Duplex {
@@ -261,7 +261,7 @@ test('send().expect() waits for the answer and ignores the packet it sent', asyn
   assert.equal(unanswered, null);
 });
 
-test('capture takes a filter and compiles it when it can', async () => {
+test('capture takes a filter the kernel can run', async () => {
   const system = fakeSystem();
   const wire = otw({ system });
 
@@ -269,9 +269,33 @@ test('capture takes a filter and compiles it when it can', async () => {
   assert.equal(compiled.options.filter, 'udp and udp port 51820');
   assert.equal(compiled.options.iface, 'en0');
 
-  const inProcessOnly = await wire.capture(wire.filter().ipv4({ id: 7 }));
-  assert.equal(inProcessOnly.options.filter, undefined);
+  const everything = await wire.capture(wire.filter());
+  assert.equal(everything.options.filter, undefined);
 
   const withOptions = await wire.capture({ iface: 'en5', filter: 'icmp' });
   assert.deepEqual(withOptions.options, { iface: 'en5', filter: 'icmp' });
+});
+
+test('capture refuses a filter the kernel cannot run and says how to check the packets instead', async () => {
+  const system = fakeSystem();
+  const wire = otw({ system });
+  const opened = system.devices?.length ?? 0;
+
+  const dnsQuery = new Packet({ iface: ETHERNET })
+    .ethernet({ src: 'aa:aa:aa:aa:aa:01', dst: 'aa:aa:aa:aa:aa:02' })
+    .ipv4({ src: '10.0.0.1', dst: '10.0.0.53' })
+    .udp({ src: 40000, dst: 53 })
+    .dns({ questions: [{ name: 'example.com' }] });
+
+  const parsedQuery = new Packet({ buffer: dnsQuery.buffer, iface: ETHERNET });
+
+  for (const filter of [wire.filter().dns(), wire.filter().udp().dns({ qr: 0 }), wire.filter().ipv4({ id: 7 })]) {
+    await assert.rejects(wire.capture(filter), { code: 'ENOTEXPRESSIBLE', message: /a capture only takes a filter the kernel can run.*filter\.test\(packet\)/ });
+    await assert.rejects(wire.capture({ iface: 'en5', filter }), { code: 'ENOTEXPRESSIBLE' });
+  }
+
+  assert.equal(system.devices?.length ?? 0, opened);
+  assert.equal(wire.filter().dns().test(parsedQuery), true);
+  assert.equal(wire.filter().dns().test(udpPacket()), false);
+  assert.equal(wire.filter().dns().matches, undefined);
 });

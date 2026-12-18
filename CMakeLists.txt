@@ -89,12 +89,17 @@ add_subdirectory(cxx/checksums)
 add_subdirectory(cxx/arp)
 add_subdirectory(cxx/routing)
 add_subdirectory(cxx/ports)
+add_subdirectory(cxx/mac)
 add_subdirectory(cxx/error)
 add_subdirectory(cxx/converters)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES PREFIX "" SUFFIX ".node")
 
 target_link_libraries(${PROJECT_NAME} PUBLIC ${CMAKE_JS_LIB})
+
+if(APPLE)
+  target_link_libraries(${PROJECT_NAME} PUBLIC "-framework IOKit" "-framework CoreFoundation")
+endif()
 
 # define NPI_VERSION
 add_definitions(-DNAPI_VERSION=6)

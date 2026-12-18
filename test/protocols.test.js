@@ -59,8 +59,8 @@ test('constants build and match packets', () => {
   assert.equal(parsed.layers.ICMP.typeName, 'EchoRequest');
   assert.equal(parsed.layers.IPv4.protocol, ipv4.PROTOCOL_ICMP);
   assert.equal(parsed.layers.Ethernet.type, ethernet.TYPE_IPV4);
-  assert.ok(new FilterBuilder().icmp({ type: [icmp.ECHO_REQUEST, icmp.ECHO_REPLY] }).matches(parsed));
-  assert.ok(!new FilterBuilder().icmp({ type: icmp.TIME_EXCEEDED }).matches(parsed));
+  assert.ok(new FilterBuilder().icmp({ type: [icmp.ECHO_REQUEST, icmp.ECHO_REPLY] }).test(parsed));
+  assert.ok(!new FilterBuilder().icmp({ type: icmp.TIME_EXCEEDED }).test(parsed));
 });
 
 test('an ICMP layer described without a type is an echo request', () => {
