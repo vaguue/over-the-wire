@@ -39,6 +39,9 @@ const recordingHandlers = () => {
     drawTopology: (request) => {
       calls.push(['topology', request]);
     },
+    changeMac: (request) => {
+      calls.push(['mac', request]);
+    },
   };
 };
 
