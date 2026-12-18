@@ -172,7 +172,7 @@ test('who is around on Bluetooth: every advertiser with what it advertises, and 
   assert.equal(air.picture().links[1].open, false);
 });
 
-test('the picture is drawn as a graph: icons, lines with the address on them, then every detail as text', () => {
+test('the picture is drawn as a graph: icons with the name and the address under them, lines, then every detail as text', () => {
   const network = topology();
 
   for (const packet of homeNetwork()) {
@@ -189,7 +189,7 @@ test('the picture is drawn as a graph: icons, lines with the address on them, th
   assert.ok(drawn.includes('work-laptop'));
   assert.ok(drawn.includes('6 addresses beyond'));
   assert.match(drawn, /[⠁-⣿]/);
-  assert.ok(lines.some(line => line.includes(LAPTOP.address) && /[⠁-⣿]|^\s+192/.test(line)));
+  assert.equal(network.render({ columns: 100, details: false }).split('\n').filter(line => line.includes(LAPTOP.address)).length, 1);
   assert.ok(drawn.includes('  service  _ipp._tcp  port 631  "Office Printer"  ty=LaserJet 400 rp=ipp/print'));
   assert.ok(drawn.includes('  open ports  tcp/631'));
 
@@ -199,6 +199,40 @@ test('the picture is drawn as a graph: icons, lines with the address on them, th
   assert.ok(!network.render({ columns: 100, details: false }).includes('open ports'));
   assert.ok(!network.render({ columns: 10 }).includes('┌'));
   assert.match(topology().render(), /Nothing was seen yet/);
+});
+
+test('without a router the most linked device is the centre, and an address of a group is nobody\'s address', () => {
+  const SPEAKER = { mac: '00:1b:a9:44:55:66', address: '192.168.1.60' };
+  const SSDP_GROUP = '239.255.255.250';
+  const network = topology();
+
+  const searching = (from, to) => {
+    return seen(frame(from, to).ipv4({ src: from.address, dst: SSDP_GROUP }).udp({ src: 50000, dst: 1900 }).payload({ data: Buffer.from('M-SEARCH') }));
+  };
+
+  const talking = (from, to) => {
+    return seen(frame(from, to).ipv4({ src: from.address, dst: to.address }).udp({ src: 50000, dst: 50001 }).payload({ data: Buffer.from('hello') }));
+  };
+
+  for (const packet of [searching(TV, LAPTOP), searching(SPEAKER, LAPTOP), searching(TV, SPEAKER), talking(LAPTOP, TV), talking(PRINTER, TV), talking(PRINTER, SPEAKER), talking(LAPTOP, PRINTER)]) {
+    network.observe(packet);
+  }
+
+  const { devices, links } = network.picture();
+
+  assert.ok(devices.every(({ addresses }) => !addresses.includes(SSDP_GROUP)));
+  assert.ok(links.every(({ label }) => label !== SSDP_GROUP));
+  assert.deepEqual(devices.flatMap(({ addresses }) => addresses).sort(), [LAPTOP.address, PRINTER.address, SPEAKER.address, TV.address].sort());
+
+  const graph = network.render({ columns: 100, details: false }).split('\n');
+  const screens = graph.filter(line => line.includes('│░░░░░░░│'));
+  const addressesOnALine = line => line.match(/\d+\.\d+\.\d+\.\d+/g) ?? [];
+
+  assert.equal(screens.length, 2);
+  assert.equal(screens.flatMap(line => line.match(/│░░░░░░░│/g)).length, 4);
+  assert.ok(screens.every(line => addressesOnALine(line).length === 0));
+  assert.equal(graph.flatMap(addressesOnALine).length, 4);
+  assert.ok(graph.every(line => !/\d\.\d+\.\d+\.\d+\d\.\d+\.\d+\.\d+\.\d/.test(line)));
 });
 
 test('a topology is a stream to pipe a capture into, and is computed from a capture file or any list of packets', async () => {
