@@ -28,3 +28,5 @@ wire.close();
 - `mapAsync()` runs the function for 256 addresses at a time and resolves with the results in the order of the addresses; `mapAsync(ask, { concurrency: 16 })` changes the limit. `eachAsync()` runs it for one address at a time. A plain `for` loop over the generator works as well.
 - Any number of `expect()` wait on one interface at the same time, and each packet that arrives goes to the one it is an answer to. So a network of 256 addresses takes about a second, not a second for each address that is silent.
 - An ARP packet is a `who-has` request unless `opcode` says otherwise.
+
+The same thing ready-made is the script `arpScan`: `import { arpScan } from 'over-the-wire/scripts'`, or `Scripts.arpScan` in the `otw` shell. `arpScan(wire, { network: '192.168.1.0/24' })` emits `host` with `{ address, mac }` as each one answers and ends with `{ hosts }`; `await arpScan(wire, options).result()` waits for that, `destroy()` stops it.
