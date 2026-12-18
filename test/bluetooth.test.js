@@ -217,9 +217,9 @@ test('filters match Bluetooth layers in the process', () => {
   const writesToTheHandle = new FilterBuilder().acl({ handle: 0x40 }).att({ opcode: [att.WRITE_REQUEST, att.WRITE_COMMAND], handle: 0x25 });
   const nearby = new FilterBuilder().hcievent({ advertisingReports: reports => reports.some(({ rssi }) => rssi > -70) });
 
-  assert.ok(writesToTheHandle.matches(write));
-  assert.ok(!writesToTheHandle.matches(report));
-  assert.ok(nearby.matches(report));
+  assert.ok(writesToTheHandle.test(write));
+  assert.ok(!writesToTheHandle.test(report));
+  assert.ok(nearby.test(report));
   assert.equal(writesToTheHandle.expressible, false);
 });
 
@@ -245,7 +245,7 @@ test('otw(iface) chooses a wire kind by the interface name', async () => {
 
   assert.deepEqual(packet.buffer, WRITE_REQUEST);
   assert.equal(packet.linktype, LinkLayerType.LINKTYPE_BLUETOOTH_HCI_H4);
-  assert.ok(wire.filter().att({ handle: 0x25 }).matches(packet));
+  assert.ok(wire.filter().att({ handle: 0x25 }).test(packet));
 });
 
 test('what the system cannot do with Bluetooth is a rejection with a reason', async () => {
@@ -264,10 +264,11 @@ test('what the system cannot do with Bluetooth is a rejection with a reason', as
 
   assert.equal(onLinux.supports('capture'), true);
 
-  await onLinux.capture(onLinux.filter().att());
+  await onLinux.capture();
 
-  assert.deepEqual(opened.map(({ iface, filter }) => ({ iface, filter })), [{ iface: 'bluetooth2', filter: undefined }]);
-  assert.equal(typeof opened[0].accepts, 'function');
+  assert.deepEqual(opened, [{ iface: 'bluetooth2' }]);
+  await assert.rejects(onLinux.capture(onLinux.filter().att()), { code: 'ENOTEXPRESSIBLE' });
+  assert.equal(opened.length, 1);
 
   const withoutAdapter = otw({
     iface: 'bluetooth0',
