@@ -188,8 +188,8 @@ test('a packet whose layers were already read, by a filter for one, is read agai
   const first = new Packet({ buffer: headStart, iface: ETHERNET });
   const second = new Packet({ buffer: headEnd, iface: ETHERNET });
 
-  assert.ok(new FilterBuilder().tcp({ src: http.PORT }).matches(first));
-  assert.ok(new FilterBuilder().tcp({ src: http.PORT }).matches(second));
+  assert.ok(new FilterBuilder().tcp({ src: http.PORT }).test(first));
+  assert.ok(new FilterBuilder().tcp({ src: http.PORT }).test(second));
   assert.equal(second.layers.HTTP, undefined);
 
   first.with(state.state);
@@ -347,11 +347,11 @@ test('filters match requests and responses in the process', () => {
   const serverErrors = new FilterBuilder().http({ status: { gte: 500 } });
   const toExample = new FilterBuilder().http({ headers: ({ host }) => host === 'example.com' });
 
-  assert.ok(posts.matches(request));
-  assert.ok(!posts.matches(failure));
-  assert.ok(serverErrors.matches(failure));
-  assert.ok(!serverErrors.matches(request));
-  assert.ok(toExample.matches(request));
+  assert.ok(posts.test(request));
+  assert.ok(!posts.test(failure));
+  assert.ok(serverErrors.test(failure));
+  assert.ok(!serverErrors.test(request));
+  assert.ok(toExample.test(request));
   assert.equal(posts.expressible, false);
 });
 
