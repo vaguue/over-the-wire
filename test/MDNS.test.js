@@ -171,6 +171,6 @@ test('a filter matches on the header of the message', () => {
   const query = multicast(description => description.mdns({ questions: [{ name: SERVICE, type: mdns.TYPE_PTR }] }));
   const responses = new FilterBuilder().udp({ port: mdns.PORT }).mdns({ qr: 1 });
 
-  assert.equal(responses.matches(response), true);
-  assert.equal(responses.matches(query), false);
+  assert.equal(responses.test(response), true);
+  assert.equal(responses.test(query), false);
 });
