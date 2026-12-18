@@ -258,9 +258,9 @@ test('packets, filters and the namespace know the layer', () => {
   const parsed = new Packet({ buffer: built.buffer, iface: ETHERNET });
 
   assert.equal(parsed.layers.SSH.typeName, 'KEXINIT');
-  assert.ok(new FilterBuilder().tcp({ port: ssh.PORT }).ssh({ type: ssh.MSG_KEXINIT }).matches(parsed));
-  assert.ok(!new FilterBuilder().ssh({ type: ssh.MSG_NEWKEYS }).matches(parsed));
-  assert.ok(new FilterBuilder().ssh({ kexAlgorithms: names => names.includes('curve25519-sha256') }).matches(parsed));
+  assert.ok(new FilterBuilder().tcp({ port: ssh.PORT }).ssh({ type: ssh.MSG_KEXINIT }).test(parsed));
+  assert.ok(!new FilterBuilder().ssh({ type: ssh.MSG_NEWKEYS }).test(parsed));
+  assert.ok(new FilterBuilder().ssh({ kexAlgorithms: names => names.includes('curve25519-sha256') }).test(parsed));
 });
 
 const freePort = () => {
