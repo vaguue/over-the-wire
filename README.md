@@ -63,6 +63,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`tcpdump`](./recipes/tcpdump.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
 - [`netstat -tulpn`](./recipes/netstat.md)
+- [`macchanger`](./recipes/mac-changer.md)
 - [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
 - [Read a characteristic of a Bluetooth Low Energy device (`gatttool`)](./recipes/bluetooth-gatt.md)
 - [Did my handshake get an answer?](./recipes/handshake-answered.md)
