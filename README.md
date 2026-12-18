@@ -29,23 +29,15 @@ otw> r.ipv4.src
 - Node.js 18 or higher. The package is an ES module: use `import`. `require('over-the-wire')` works on Node.js versions that can load ES modules through `require` (20.19+, 22.12+) and returns the module namespace, so the callable is `require('over-the-wire').default`.
 - C++ compiler and CMake, if there are no prebuilt bindings for your system
 
-Prebuilt bindings are published for Linux (glibc 2.28 or newer and musl, x64 and arm64), macOS 11 or newer (arm64 and x64) and Windows (x64). One binary serves every supported Node.js version. The Linux binaries carry their own libpcap, so nothing has to be installed next to them. When a prebuilt binary is missing or does not load, the install step says why and builds from source. `OVER_THE_WIRE_PREBUILDS` points the install step at a mirror of the release assets.
-
 ## Installation
+
+### Node.js
 
 ```bash
 npm install over-the-wire --save
 ```
 
 ### Single executable
-
-`otw` also exists as one executable with Node.js inside, for machines where installing Node.js is not an option.
-
-| | |
-|---|---|
-| Linux | x64 or arm64, glibc 2.28 or newer. Nothing else has to be installed. |
-| macOS | arm64 or x64. Nothing else has to be installed. |
-| Windows | x64. Capturing and sending need [Npcap](https://npcap.com) installed; without it the shell and `otw docs` still run. |
 
 On Linux and macOS:
 
@@ -58,16 +50,6 @@ On Windows, in PowerShell:
 ```powershell
 irm https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.ps1 | iex
 ```
-
-To check the installation:
-
-```
-$ otw --version
-$ sudo otw
-otw> r = wire.w(wire.p.ipv4({ dst: 'github.com' }).icmp()).ex()
-```
-
-It is the same command with the same API: the shell, the script runner and `otw docs`. `import ... from 'over-the-wire'` resolves to what is inside the executable. `otw update`, or `.update` in the shell, replaces it with the latest release.
 
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
@@ -85,6 +67,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [HTTPS: a TLS session under an HTTP session](./recipes/https.md)
 - [`nmap -sS`](./recipes/syn-scan.md)
 - [`netstat -tulpn`](./recipes/netstat.md)
+- [`macchanger`](./recipes/mac-changer.md)
 - [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
 - [Read a characteristic of a Bluetooth Low Energy device (`gatttool`)](./recipes/bluetooth-gatt.md)
 - [Did my handshake get an answer?](./recipes/handshake-answered.md)

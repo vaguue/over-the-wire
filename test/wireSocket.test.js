@@ -409,3 +409,24 @@ test('a listener that throws is an uncaught exception, not an abort of the proce
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'caught: listener failed');
 });
+
+test('a socket stream works in the shell, where node:repl makes every emitter look for a domain', () => {
+  const script = `
+    import 'node:repl';
+    import { SocketStream, socket } from '#lib/index';
+
+    const stream = new SocketStream({ domain: socket.AF_INET, type: socket.SOCK_DGRAM });
+
+    stream.once('close', () => {
+      console.log('closed');
+    });
+
+    stream.destroy();
+  `;
+
+  const { stdout, stderr, status } = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+
+  assert.equal(stderr, '');
+  assert.equal(stdout.trim(), 'closed');
+  assert.equal(status, 0);
+});

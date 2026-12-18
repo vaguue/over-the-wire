@@ -10,6 +10,7 @@
 #include "arp/Arp.h"
 #include "routing/Routing.h"
 #include "ports/Ports.h"
+#include "mac/Mac.h"
 
 static Napi::Object Init(Napi::Env env, Napi::Object exports) {
   initAddon(env);
@@ -20,6 +21,7 @@ static Napi::Object Init(Napi::Env env, Napi::Object exports) {
   OverTheWire::Arp::Init(env, exports);
   OverTheWire::Routing::Init(env, exports);
   OverTheWire::Ports::Init(env, exports);
+  OverTheWire::Mac::Init(env, exports);
 
   exports.Set("socket", OverTheWire::Transports::Socket::Init(env, Napi::Object::New(env)));
   exports.Set("converters", OverTheWire::Converters::Init(env, Napi::Object::New(env)));

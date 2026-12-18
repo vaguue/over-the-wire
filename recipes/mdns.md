@@ -19,7 +19,7 @@ const seen = new Set();
 const found = [];
 
 capture.on('data', (packet) => {
-  if (!responses.matches(packet)) {
+  if (!responses.test(packet)) {
     return;
   }
 

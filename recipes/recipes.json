@@ -38,6 +38,9 @@
   "netstat": {
     "title": "netstat -tulpn"
   },
+  "mac-changer": {
+    "title": "macchanger"
+  },
   "bluetooth-advertisers": {
     "title": "Bluetooth Low Energy devices advertising nearby"
   },
