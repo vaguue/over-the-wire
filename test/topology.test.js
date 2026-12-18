@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { PassThrough, Readable } from 'node:stream';
+import { Duplex, PassThrough, Readable } from 'node:stream';
 import { inspect } from 'node:util';
 
 import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, BluetoothWire } from '#lib/index';
@@ -190,7 +190,7 @@ test('the picture is drawn as a graph: icons with the name and the address under
   assert.ok(drawn.includes('6 addresses beyond'));
   assert.match(drawn, /[⠁-⣿]/);
   assert.equal(network.render({ columns: 100, details: false }).split('\n').filter(line => line.includes(LAPTOP.address)).length, 1);
-  assert.ok(drawn.includes('  service  _ipp._tcp  port 631  "Office Printer"  ty=LaserJet 400 rp=ipp/print'));
+  assert.ok(drawn.includes('  service  _ipp._tcp  port 631  host printer  "Office Printer"  ty=LaserJet 400 rp=ipp/print'));
   assert.ok(drawn.includes('  open ports  tcp/631'));
 
   const painted = network.render({ columns: 100, color: true });
@@ -329,4 +329,104 @@ test('a packet printed with colours paints each protocol by its level, and is pl
   assert.ok(painted.includes('\x1b[1m\x1b[33mUDP'));
   assert.ok(painted.includes('\x1b[1m\x1b[31mDNS'));
   assert.equal(packet.summary(), `Ethernet ${LAPTOP.mac} > ${ROUTER.mac} / IPv4 ${LAPTOP.address} > 8.8.8.8 / UDP 5000 > 53 / DNS`);
+});
+
+const networkWithAPrinter = () => {
+  const devices = [];
+  const multicast = { mac: '01:00:5e:00:00:fb' };
+
+  const answering = (records) => {
+    return seen(frame(PRINTER, multicast).ipv4({ src: PRINTER.address, dst: mdns.ADDRESS_IPV4 }).udp({ src: mdns.PORT, dst: mdns.PORT }).mdns({ qr: 1, answers: records }));
+  };
+
+  const ANSWERS = {
+    [`${dns.TYPE_PTR} ${mdns.ALL_SERVICES}`]: [{ name: mdns.ALL_SERVICES, type: dns.TYPE_PTR, rdata: '_ipp._tcp.local' }],
+    [`${dns.TYPE_PTR} _ipp._tcp.local`]: [{ name: '_ipp._tcp.local', type: dns.TYPE_PTR, rdata: 'Office Printer._ipp._tcp.local' }],
+    [`${dns.TYPE_SRV} Office Printer._ipp._tcp.local`]: [{ name: 'Office Printer._ipp._tcp.local', type: dns.TYPE_SRV, rdata: { priority: 0, weight: 0, port: 631, target: 'printer.local' } }],
+    [`${dns.TYPE_TXT} Office Printer._ipp._tcp.local`]: [{ name: 'Office Printer._ipp._tcp.local', type: dns.TYPE_TXT, rdata: ['ty=LaserJet 400'] }],
+    [`${dns.TYPE_A} printer.local`]: [{ name: 'printer.local', type: dns.TYPE_A, rdata: PRINTER.address }],
+  };
+
+  class DeviceOnThatNetwork extends Duplex {
+    constructor(options) {
+      super({ objectMode: true });
+      this.options = options;
+      this.questions = [];
+    }
+
+    _read() {}
+
+    _write(query, encoding, written) {
+      const [question] = seen(query).layers.MDNS.questions;
+      const records = ANSWERS[`${question.type} ${question.name}`];
+
+      this.questions.push(`${question.type} ${question.name}`);
+
+      if (records !== undefined) {
+        this.push(answering(records));
+      }
+
+      written();
+    }
+  }
+
+  const system = {
+    platform: 'darwin',
+    async getRoutingTable() {
+      return { en0: [{ destination: 'default', gateway: ROUTER.address, prefixLength: 0, family: 'AF_INET', flags: ['U', 'G'], metric: 0 }] };
+    },
+    async getArpTable() {
+      return { en0: [{ ipAddr: ROUTER.address, hwAddr: ROUTER.mac }] };
+    },
+    networkInterfaces() {
+      return { en0: [{ address: LAPTOP.address, family: 'IPv4', mac: LAPTOP.mac, internal: false }] };
+    },
+    async provokeNeighbourDiscovery() {},
+    openDevice(options) {
+      const device = new DeviceOnThatNetwork(options);
+      devices.push(device);
+      return device;
+    },
+  };
+
+  return { devices, system };
+};
+
+test('discovery asks the network over Multicast DNS: the types of service, then the instances, then where each one is', async () => {
+  const { devices, system } = networkWithAPrinter();
+  const wire = otw({ topology: true, system });
+
+  const { topology: discovered, asked, answered } = await wire.discover({ timeout: 100 });
+  const [device] = devices;
+
+  assert.equal(discovered, wire.topology);
+  assert.deepEqual(device.options, { iface: 'en0', filter: 'udp port 5353' });
+  assert.equal(device.destroyed, true);
+
+  assert.deepEqual(device.questions, [
+    `${dns.TYPE_PTR} ${mdns.ALL_SERVICES}`,
+    `${dns.TYPE_PTR} _ipp._tcp.local`,
+    `${dns.TYPE_SRV} Office Printer._ipp._tcp.local`,
+    `${dns.TYPE_TXT} Office Printer._ipp._tcp.local`,
+    `${dns.TYPE_A} printer.local`,
+    `${dns.TYPE_AAAA} printer.local`,
+  ]);
+
+  assert.equal(asked, 6);
+  assert.equal(answered, 5);
+
+  const printer = deviceAt(wire.topology.picture(), PRINTER.mac);
+
+  assert.equal(printer.kind, 'printer');
+  assert.deepEqual(printer.names, ['printer']);
+  assert.deepEqual(printer.addresses, [PRINTER.address]);
+  assert.deepEqual(printer.services, [{ type: '_ipp._tcp', instances: ['Office Printer'], port: 631, target: 'printer', text: ['ty=LaserJet 400'] }]);
+  assert.equal(printer.details.model, 'LaserJet 400');
+
+  await assert.rejects(otw({ system }).discover(), { code: 'ENOTOPOLOGY' });
+
+  const apart = topology();
+  await apart.discover(otw({ system }), { timeout: 100 });
+
+  assert.equal(deviceAt(apart.picture(), PRINTER.mac).kind, 'printer');
 });
