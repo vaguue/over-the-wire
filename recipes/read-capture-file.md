@@ -8,7 +8,7 @@ const packets = fs.createReadStream('https.pcapng')
 const handshakes = new otw.FilterBuilder().tcp({ flags: { syn: 1, ack: 0 } });
 
 for await (const packet of packets) {
-  if (handshakes.matches(packet)) {
+  if (handshakes.test(packet)) {
     console.log(packet.timestamp.toDate(), packet.layers.IPv4.src, '->', packet.layers.IPv4.dst);
   }
 }
