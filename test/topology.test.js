@@ -4,6 +4,7 @@ import { Duplex, PassThrough, Readable } from 'node:stream';
 import { inspect } from 'node:util';
 
 import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, BluetoothWire } from '#lib/index';
+import { discovery, Script } from 'over-the-wire/scripts';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 const H4 = { linktype: LinkLayerType.LINKTYPE_BLUETOOTH_HCI_H4, name: 'hci0' };
@@ -392,13 +393,24 @@ const networkWithAPrinter = () => {
   return { devices, system };
 };
 
-test('discovery asks the network over Multicast DNS: the types of service, then the instances, then where each one is', async () => {
+test('discovery is a script: it asks the network over Multicast DNS for the types of service, then the instances, then where each one is', async () => {
   const { devices, system } = networkWithAPrinter();
   const wire = otw({ topology: true, system });
+  const answers = [];
 
-  const { topology: discovered, asked, answered } = await wire.discover({ timeout: 100 });
+  const running = discovery(wire, { timeout: 100 });
+
+  running.on('answer', (record) => {
+    answers.push(`${record.type} ${record.name}`);
+  });
+
+  assert.ok(running instanceof Script);
+  assert.equal(inspect(running), '<Script discovery | running>');
+
+  const { topology: discovered, asked, answered } = await running.result();
   const [device] = devices;
 
+  assert.equal(inspect(running), '<Script discovery | ended>');
   assert.equal(discovered, wire.topology);
   assert.deepEqual(device.options, { iface: 'en0', filter: 'udp port 5353' });
   assert.equal(device.destroyed, true);
@@ -414,6 +426,8 @@ test('discovery asks the network over Multicast DNS: the types of service, then 
 
   assert.equal(asked, 6);
   assert.equal(answered, 5);
+  assert.equal(answers.length, 5);
+  assert.ok(answers.includes(`${dns.TYPE_SRV} Office Printer._ipp._tcp.local`));
 
   const printer = deviceAt(wire.topology.picture(), PRINTER.mac);
 
@@ -423,10 +437,43 @@ test('discovery asks the network over Multicast DNS: the types of service, then 
   assert.deepEqual(printer.services, [{ type: '_ipp._tcp', instances: ['Office Printer'], port: 631, target: 'printer', text: ['ty=LaserJet 400'] }]);
   assert.equal(printer.details.model, 'LaserJet 400');
 
-  await assert.rejects(otw({ system }).discover(), { code: 'ENOTOPOLOGY' });
-
   const apart = topology();
-  await apart.discover(otw({ system }), { timeout: 100 });
+  await discovery(otw({ system }), { topology: apart, timeout: 100 }).result();
 
   assert.equal(deviceAt(apart.picture(), PRINTER.mac).kind, 'printer');
+
+  const ownPicture = await discovery(otw({ system }), { timeout: 100 }).result();
+
+  assert.equal(deviceAt(ownPicture.topology.picture(), PRINTER.mac).kind, 'printer');
+});
+
+test('a script that is destroyed lets go of what it holds, and a failure reaches whoever listens or waits', async () => {
+  const { devices, system } = networkWithAPrinter();
+  const stopped = discovery(otw({ system }), { timeout: 60000 });
+  const closed = new Promise((resolve) => {
+    stopped.once('close', resolve);
+  });
+
+  stopped.once('question', () => {
+    stopped.destroy();
+  });
+
+  await closed;
+
+  assert.equal(devices[0].destroyed, true);
+  assert.equal(inspect(stopped), '<Script discovery | destroyed>');
+
+  const withoutInterface = {
+    openDevice() {
+      throw Object.assign(new Error('No such device'), { code: 'ENODEV' });
+    },
+  };
+
+  await assert.rejects(discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 }).result(), { code: 'ENODEV' });
+
+  const heard = await new Promise((resolve) => {
+    discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 }).once('error', resolve);
+  });
+
+  assert.equal(heard.code, 'ENODEV');
 });

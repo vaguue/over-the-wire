@@ -145,7 +145,9 @@ test('a script run through otw gets wire, the constants, its own arguments and t
 
   fs.writeFileSync(script, `
     import otw, { icmp as imported } from 'over-the-wire';
+    import { discovery } from 'over-the-wire/scripts';
     console.log(JSON.stringify({
+      readyMade: discovery === Scripts.discovery,
       args: process.argv.slice(2),
       iface: wire.iface,
       inherited: otw().iface,
@@ -160,6 +162,7 @@ test('a script run through otw gets wire, the constants, its own arguments and t
 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
+    readyMade: true,
     args: ['first', '--second'],
     iface: 'lo0',
     inherited: 'lo0',
