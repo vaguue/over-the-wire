@@ -7,8 +7,8 @@ export const options = {
   protocols: ['ipv4'],
 };
 
-export async function setup(wire, { target }) {
-  this.capture = await wire.capture(wire.filter().ipv4({ host: target }).icmp());
+export async function setup(wire) {
+  this.capture = await wire.capture(wire.filter().icmp());
 }
 
 export default async function* ping(wire, { target, count = 4, timeout = 1000 }) {
@@ -20,7 +20,8 @@ export default async function* ping(wire, { target, count = 4, timeout = 1000 })
 
     this.capture.write(request);
 
-    const answer = await this.capture.expect(wire.filter().icmp({ type: icmp.ECHO_REPLY }), { timeout });
+    const reply = wire.filter().ipv4({ src: target }).icmp({ type: icmp.ECHO_REPLY });
+    const answer = await this.capture.expect(reply, { timeout });
 
     if (answer === null) {
       yield { event: 'timeout', sequence };
