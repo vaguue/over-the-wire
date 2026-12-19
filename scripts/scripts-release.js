@@ -9,7 +9,7 @@ const packageRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const { version: otwVersion } = require(path.join(packageRoot, 'package.json'));
 
 const SOURCE = path.join(packageRoot, 'lib', 'scripts');
-const NOT_SCRIPTS = ['index.js', 'catalogue.js', 'runtime.js', 'support.js', 'version.js'];
+const NOT_SCRIPTS = ['index.js', 'arguments.js', 'catalogue.js', 'runtime.js', 'support.js', 'version.js'];
 const VERSION_LINE = /const SCRIPTS_VERSION = (\d+);/;
 
 const PUBLIC_NAME_OF = [
