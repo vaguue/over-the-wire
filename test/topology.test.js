@@ -236,6 +236,34 @@ test('without a router the most linked device is the centre, and an address of a
   assert.ok(graph.every(line => !/\d\.\d+\.\d+\.\d+\d\.\d+\.\d+\.\d+\.\d/.test(line)));
 });
 
+test('a host that never exchanges a frame with the router is still tied to it, by what it says or by being heard', () => {
+  const everybody = { mac: 'ff:ff:ff:ff:ff:ff' };
+  const CAMERA = { mac: '9c:8e:cd:11:22:33', address: '192.168.1.77' };
+  const network = topology();
+
+  for (const packet of homeNetwork()) {
+    network.observe(packet);
+  }
+
+  network.observe(seen(frame(TV, everybody).arp({ opcode: arp.WHO_HAS, hardwareSrc: TV.mac, protocolSrc: TV.address, protocolDst: ROUTER.address })));
+  network.observe(seen(frame(CAMERA, everybody).arp({ opcode: arp.WHO_HAS, hardwareSrc: CAMERA.mac, protocolSrc: CAMERA.address, protocolDst: '192.168.1.200' })));
+
+  const picture = network.picture();
+  const router = deviceAt(picture, ROUTER.mac);
+  const linkOf = host => picture.links.filter(({ from, to }) => from === router.id && to === deviceAt(picture, host.mac).id);
+
+  assert.equal(router.kind, 'router');
+  assert.deepEqual(linkOf(TV).map(({ kind, evidence }) => `${kind} ${evidence}`), ['gateway arp']);
+  assert.deepEqual(linkOf(CAMERA).map(({ kind, evidence, label }) => `${kind} ${evidence} ${label}`), [`segment heard ${CAMERA.address}`]);
+  assert.equal(picture.links.filter(({ kind, to }) => kind !== 'traffic' && to === deviceAt(picture, LAPTOP.mac).id).length, 0);
+
+  const drawing = network.render({ columns: 100 });
+
+  assert.ok(drawing.includes('gateway (it asked for the router over ARP)'));
+  assert.ok(drawing.includes('segment (heard on the same link)'));
+  assert.ok(!drawing.split('work-laptop  computer')[0].includes('gateway'));
+});
+
 test('a topology is a stream to pipe a capture into, and is computed from a capture file or any list of packets', async () => {
   const piped = topology();
 
