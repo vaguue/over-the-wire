@@ -181,7 +181,7 @@ test('a script that returns an emitter is a command: what it reports is printed,
 
     export const options = { protocols: ['ipv4'] };
 
-    export default function count(wire, { upTo = 2, fail = false, failAtOnce = false } = {}) {
+    export default async function count(wire, { upTo = 2, fail = false, failAtOnce = false } = {}) {
       const running = new Script('count');
 
       if (failAtOnce) {
