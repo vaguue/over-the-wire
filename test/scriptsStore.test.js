@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { fetchScripts, forgetScripts, fetchedScripts, listedScripts, installedManifest, isOlderThan, sha256Of } from '#lib/cli/scriptsStore';
+import { update, forgetScripts, fetchedScripts, listedScripts, installedManifest, isOlderThan, sha256Of } from '#lib/cli/scriptsStore';
 import { SCRIPTS_VERSION, catalogue } from 'over-the-wire/scripts';
 
 const RELEASES = 'https://releases.test/scripts';
@@ -85,14 +85,14 @@ test('update fetches a newer set, checks every file and the fetched scripts take
   const directory = emptyStore();
   const logged = [];
 
-  const first = await fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: line => logged.push(line) });
+  const first = await update({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: line => logged.push(line) });
 
   assert.deepEqual(first, { version: NEWER, updated: true });
   assert.deepEqual(logged, [`Scripts ${SCRIPTS_VERSION} -> ${NEWER}: greeting, ping`]);
   assert.equal(installedManifest(directory).version, NEWER);
   assert.deepEqual(fs.readdirSync(directory).sort(), ['greeting.js', 'ping.js', 'scripts.json']);
 
-  const again = await fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent });
+  const again = await update({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent });
 
   assert.deepEqual(again, { version: NEWER, updated: false });
 
@@ -118,10 +118,10 @@ test('update fetches a newer set, checks every file and the fetched scripts take
 test('a file that is not the one of the manifest installs nothing, and what was there stays', async () => {
   const directory = emptyStore();
 
-  await fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent });
+  await update({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent });
 
   await assert.rejects(
-    fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf({ version: NEWER + 1, tampered: ['ping.js'] }), otwVersion: '2.1.0', log: silent }),
+    update({ releases: RELEASES, directory, fetchUrl: releaseOf({ version: NEWER + 1, tampered: ['ping.js'] }), otwVersion: '2.1.0', log: silent }),
     { code: 'ECHECKSUM', message: 'ping.js is not the file the manifest describes, nothing was installed' },
   );
 
@@ -137,22 +137,22 @@ test('a set that needs a newer otw, an older set and a manifest that is not one 
   const directory = emptyStore();
 
   await assert.rejects(
-    fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf({ minimumOtw: '9.0.0' }), otwVersion: '2.1.0', log: silent }),
+    update({ releases: RELEASES, directory, fetchUrl: releaseOf({ minimumOtw: '9.0.0' }), otwVersion: '2.1.0', log: silent }),
     { code: 'EOLDOTW' },
   );
 
-  const older = await fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf({ version: SCRIPTS_VERSION }), otwVersion: '2.1.0', log: silent });
+  const older = await update({ releases: RELEASES, directory, fetchUrl: releaseOf({ version: SCRIPTS_VERSION }), otwVersion: '2.1.0', log: silent });
 
   assert.deepEqual(older, { version: SCRIPTS_VERSION, updated: false });
   assert.equal(fs.existsSync(directory), false);
 
   await assert.rejects(
-    fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf({ files: { '../escape.js': PING } }), otwVersion: '2.1.0', log: silent }),
+    update({ releases: RELEASES, directory, fetchUrl: releaseOf({ files: { '../escape.js': PING } }), otwVersion: '2.1.0', log: silent }),
     { code: 'EMANIFEST' },
   );
 
   await assert.rejects(
-    fetchScripts({ releases: 'https://releases.test/nothing', directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent }),
+    update({ releases: 'https://releases.test/nothing', directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent }),
     { code: 'EDOWNLOAD' },
   );
 });
@@ -160,7 +160,7 @@ test('a set that needs a newer otw, an older set and a manifest that is not one 
 test('a fetched set that this otw is too old for is ignored when scripts are loaded', async () => {
   const directory = emptyStore();
 
-  await fetchScripts({ releases: RELEASES, directory, fetchUrl: releaseOf({ minimumOtw: '2.1.0' }), otwVersion: '2.1.0', log: silent });
+  await update({ releases: RELEASES, directory, fetchUrl: releaseOf({ minimumOtw: '2.1.0' }), otwVersion: '2.1.0', log: silent });
 
   assert.deepEqual(await fetchedScripts({ directory, otwVersion: '2.0.0' }), { version: null, scripts: {} });
 });
