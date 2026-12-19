@@ -32,7 +32,8 @@
     "test-cov-text": "node --test --experimental-test-coverage test/*.test.js",
     "test-cov": "node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info test/*.test.js",
     "generate-docs": "jsdoc --configure jsdoc.json --verbose",
-    "standalone-bundle": "node scripts/standalone-bundle.js"
+    "standalone-bundle": "node scripts/standalone-bundle.js",
+    "scripts-release": "node scripts/scripts-release.js"
   },
   "imports": {
     "#lib/*": "./lib/*.js"

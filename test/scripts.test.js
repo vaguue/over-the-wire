@@ -6,7 +6,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Duplex } from 'node:stream';
 import { once } from 'node:events';
 
-import otw, { Packet, arp, icmp, dns } from '#lib/index';
+import otw, { Packet, Wire, arp, icmp, dns } from '#lib/index';
+import { openSession } from '#lib/cli/session';
+import { runFile } from '#lib/cli/run';
+import { isAvailable, unsupportedReason } from '#lib/scripts/support';
+import { options as pingOptions } from '#lib/scripts/ping';
 import { installExpect } from '#lib/expect';
 import { run, Run, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
 import { active as activeRuns } from '#lib/scripts/runtime';
@@ -310,5 +314,42 @@ test('the script of the recipe on writing scripts runs as it is written', async 
   assert.deepEqual(done, { target: FAR_HOST, transmitted: 2, received: 2 });
   assert.equal(devices[0].destroyed, true);
 
+  wire.close();
+});
+
+test('a script says what it works over, and otw refuses to run it on a wire that does not speak it', async () => {
+  const { wire } = fakeNetwork();
+  const bluetooth = otw({ iface: 'hci0', system: { platform: 'linux' } });
+
+  assert.deepEqual(pingOptions, { protocols: ['ipv4'] });
+  assert.deepEqual(bluetooth.speaks, ['bluetooth']);
+  assert.equal(isAvailable(pingOptions, wire), true);
+  assert.equal(isAvailable(pingOptions, bluetooth), false);
+  assert.equal(unsupportedReason('ping', pingOptions, bluetooth), 'ping works over ipv4, this wire speaks bluetooth');
+  assert.equal(unsupportedReason('onlyOnLinux', { supported_os: ['linux'] }, wire), 'onlyOnLinux supports linux, this system is darwin');
+  assert.equal(unsupportedReason('onlyOnLinux', { supported_os: ['linux'] }, bluetooth), null);
+
+  await assert.rejects(runFile('ping', { iface: 'hci0', scriptArguments: ['--target', FAR_HOST] }), {
+    code: 'EUNSUPPORTEDWIRE',
+    message: 'ping works over ipv4, this wire speaks bluetooth',
+  });
+
+  Wire.defaults.iface = null;
+  wire.close();
+});
+
+test('the shell offers only the scripts its wire can run, wrapped by the same runtime', async () => {
+  const overBluetooth = openSession({ iface: 'hci0' });
+  const overEthernet = openSession({ iface: 'en0' });
+  const { wire } = fakeNetwork();
+
+  assert.deepEqual(Object.keys(overBluetooth.globals.Scripts), []);
+  assert.deepEqual(Object.keys(overEthernet.globals.Scripts).sort(), ['arpScan', 'arping', 'dig', 'discovery', 'ping', 'synScan', 'traceroute']);
+
+  const { done } = await heardFrom(overEthernet.globals.Scripts.ping(wire, { target: FAR_HOST, count: 1, timeout: 100 }));
+
+  assert.deepEqual(done, { target: FAR_HOST, transmitted: 1, received: 1 });
+
+  Wire.defaults.iface = null;
   wire.close();
 });
