@@ -41,7 +41,7 @@ export function teardown() {
 ```
 
 ```bash
-otw -i en0 ping.js --target 192.168.1.1 --count 2
+otw -i en0 -f ping.js -- --target 192.168.1.1 --count 2
 ```
 
 ```
@@ -59,7 +59,7 @@ A script only declares. It never runs itself and imports nothing but the library
 - `default(wire, args)`: the program. When it settles, the script is over, so it leaves nothing running behind.
 - `teardown(wire, args)`: lets go of what `setup` put on `this`. Optional. It runs once, whether the script ended, failed or was stopped, and also when `setup` failed halfway, hence `this.capture?.destroy()`.
 
-All three are declared with `function`, not as arrows, because they share `this`. `args` carries the options by name and the positional arguments by index: `args.target`, `args[0]`.
+All three are declared with `function`, not as arrows, because they share `this`. `args` carries the options by name and the positional arguments by index: `args.target`, `args[0]`. On the command line they follow the file; put `--` before them when the first one is an option, so `otw` does not take it for its own.
 
 ## Two ways to write the program
 
@@ -91,5 +91,5 @@ wire.close();
 - A handler gets the whole event as one object, the `event` field included. `error` carries what the script threw, `end` comes last in every case.
 - `run.stop()` stops it and resolves when `teardown` is over. `for await (const event of run)` reads the same events in a loop and throws what the script threw. `run.stream()` is the same as a stream.
 - In the shell the ready-made scripts are in `Scripts`, with no import: `run = Scripts.ping(wire, { target: '192.168.1.1' })`, `run.on('reply', console.log)`, `run.stop()`. `.reset` stops every run, waits for the teardowns, then closes the captures and sockets.
-- As a command, `otw ping --target 192.168.1.1` or `otw ./my-script.js`, every event is printed as it arrives and `done` as the summary. Ctrl+C stops the run and lets `teardown` finish. A script that throws makes `otw` exit with an error.
+- As a command, `otw -f ./my-script.js -- --target 192.168.1.1`, or `otw -f ping` for a ready-made one by its name, every event is printed as it arrives and `done` as the summary. Ctrl+C stops the run and lets `teardown` finish. A script that throws makes `otw` exit with an error.
 - A file of your own runs in a program the same way: `import { run } from 'over-the-wire/scripts'`, `import * as mine from './my-script.js'`, `run(mine, wire, args)`.

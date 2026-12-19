@@ -2,10 +2,10 @@
 
 ## A script for `otw`
 
-A script run by `otw <file>` is an ES module in the format of k6: `options`, `setup`, the program as the default export, `teardown`. `otw` makes the wire from its own arguments, runs the script and prints what it emits. [How to write a script](./scripts.md) has the format in full.
+A script run by `otw -f <file>` is an ES module in the format of k6: `options`, `setup`, the program as the default export, `teardown`. `otw` makes the wire from its own arguments, runs the script and prints what it emits. [How to write a script](./scripts.md) has the format in full.
 
 ```bash
-otw -i en0 arping.js --target 192.168.1.1 --timeout 1000
+otw -i en0 -f arping.js -- --target 192.168.1.1 --timeout 1000
 ```
 
 - `import ... from 'over-the-wire'` gives the library inside `otw`, also in the binary, where there is no `node_modules`.
