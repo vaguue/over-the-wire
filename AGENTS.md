@@ -13,6 +13,7 @@ A script in `lib/scripts/` only exports an interface: `options`, `setup`, `defau
 
 - A script never runs itself and imports only `#lib/index`. Nothing from `#lib/scripts/`, no `run`, no `Run`, no helper of the engine.
 - The three hooks take `(wire, args)` and share state through `this`. They are declared with `function`, `async function` or `async function*`, never as arrows.
+- Arguments are declared in `options.args`, `{ required: true }` or `{ default: value }`. No defaults in the signature of a hook and no check of its own for a missing argument: the runtime fills them in and refuses to run without a required one.
 - `setup` puts resources on `this` and returns nothing. `teardown` releases them and has to survive a `setup` that failed halfway.
 - `default` is either an `async function*` that yields `{ event, ...data }` or an `async function` that calls `this.emit(event, data)`. A step-by-step script is a generator; a script driven by callbacks emits.
 - A script that pauses or loops for long gives `this.signal` to what it waits on, so `stop()` takes effect at once.
