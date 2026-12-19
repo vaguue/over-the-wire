@@ -49,10 +49,11 @@ const recordingHandlers = () => {
   };
 };
 
-test('arguments before the first positional belong to otw, the rest to the script', async () => {
+test('arguments before the first positional belong to otw, the rest to the script given with -f', async () => {
   const handlers = recordingHandlers();
 
-  await main(['-i', 'en0', 'script.js', '8.8.8.8', '-i', 'x', '--help', '--count=4'], handlers);
+  await main(['-i', 'en0', '-f', 'script.js', '8.8.8.8', '-i', 'x', '--help', '--count=4'], handlers);
+  await main(['--file', 'ping', '--', '--target', '8.8.8.8'], handlers);
   await main(['--iface=eth0'], handlers);
   await main([], handlers);
   await main(['docs', 'icmp'], handlers);
@@ -63,6 +64,7 @@ test('arguments before the first positional belong to otw, the rest to the scrip
 
   assert.deepEqual(handlers.calls, [
     ['script', { iface: 'en0', file: 'script.js', scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
+    ['script', { iface: null, file: 'ping', scriptArguments: ['--target', '8.8.8.8'] }],
     ['shell', { iface: 'eth0' }],
     ['shell', { iface: null }],
     ['docs', { protocol: 'icmp', iface: null }],
@@ -72,6 +74,7 @@ test('arguments before the first positional belong to otw, the rest to the scrip
     ['topology', { file: 'capture.pcapng' }],
   ]);
 
+  await assert.rejects(main(['script.js'], handlers), { code: 'EUSAGE', message: 'script.js is not a command of otw. To run a script: otw -f script.js' });
   await assert.rejects(main(['--nope'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['-i'], handlers), { code: 'EUSAGE' });
 });
@@ -160,7 +163,7 @@ test('a script run through otw gets wire, the constants, its own arguments and t
     }));
   `);
 
-  const result = run('-i', 'lo0', script, 'first', '--second');
+  const result = run('-i', 'lo0', '-f', script, 'first', '--second');
 
   fs.rmSync(directory, { recursive: true });
 
@@ -218,10 +221,10 @@ test('a script is a command: every event is printed, done is the summary, and it
     }
   `);
 
-  const counted = run('-i', 'lo0', script, '--upTo', '3');
-  const yielded = run('-i', 'lo0', generator, '--upTo', '2');
-  const failed = run('-i', 'lo0', script, '--fail');
-  const failedAtOnce = run('-i', 'lo0', script, '--failAtOnce');
+  const counted = run('-i', 'lo0', '-f', script, '--', '--upTo', '3');
+  const yielded = run('-i', 'lo0', '-f', generator, '--', '--upTo', '2');
+  const failed = run('-i', 'lo0', '-f', script, '--', '--fail');
+  const failedAtOnce = run('-i', 'lo0', '-f', script, '--', '--failAtOnce');
 
   fs.rmSync(directory, { recursive: true });
 

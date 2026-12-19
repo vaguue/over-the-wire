@@ -2,10 +2,10 @@
 
 ## A script for `otw`
 
-A script run by `otw <file>` is an ES module in the format of k6: `options`, `setup`, the program as the default export, `teardown`. `otw` makes the wire from its own arguments, runs the script and prints what it emits. [How to write a script](./scripts.md) has the format in full.
+A script run by `otw -f <file>` is an ES module in the format of k6: `options`, `setup`, the program as the default export, `teardown`. `otw` makes the wire from its own arguments, runs the script and prints what it emits. [How to write a script](./scripts.md) has the format in full.
 
 ```bash
-otw -i en0 arping.js --target 192.168.1.1 --timeout 1000
+otw -i en0 -f arping.js -- --target 192.168.1.1 --timeout 1000
 ```
 
 - `import ... from 'over-the-wire'` gives the library inside `otw`, also in the binary, where there is no `node_modules`.
@@ -70,4 +70,4 @@ sh misc/standalone/smoke.sh build-standalone/cmake/Release/otw.exe
 - `otw upgrade` moves the running executable aside as `otw.exe.old`, because Windows does not let it be overwritten.
 - The ready-made scripts (`Scripts.ping`, `Scripts.discovery`, ...) have a release of their own. `otw update`, or `.update` in the shell, fetches the latest set into `~/.otw/scripts` without touching the binary; `otw scripts` lists what is used and where it comes from, `otw scripts reset` goes back to the set built into the binary. The files come from the `scripts` release of the repository and each one is checked against the SHA-256 of its manifest, when it is fetched and every time it is loaded. Nothing is fetched unless `update` is typed. A fetched set that is older than the built in one, or needs a newer `otw`, is ignored.
 - `npm run scripts-release` writes that set to `build-scripts/`: every file of `lib/scripts` with its imports turned into the public ones, and `scripts.json`. Publishing is `gh release upload scripts build-scripts/* --clobber`, after raising `SCRIPTS_VERSION` in `lib/scripts/version.js`.
-- A ready-made script is a file in the format of any script for `otw`: `export const options` and `export default async function (wire, args)`. In `options`, `protocols` names what it works over (`ipv4`, `ipv6`, `ethernet`, `bluetooth`) and `supported_os` the systems. `otw ping --target 8.8.8.8` refuses to run it on a wire that speaks none of them, and in the shell `Scripts` has only the scripts the shell's own wire can run: with `otw -i hci0` there is no `Scripts.ping`. Called as a function in a program it is not checked.
+- A ready-made script is a file in the format of [any script for `otw`](./scripts.md). In `options`, `protocols` names what it works over (`ipv4`, `ipv6`, `ethernet`, `bluetooth`) and `supported_os` the systems. `otw -f ping 8.8.8.8` refuses to run it on a wire that speaks none of them, and in the shell `Scripts` has only the scripts the shell's own wire can run: with `otw -i hci0` there is no `Scripts.ping`. Called as a function in a program it is not checked.
