@@ -76,7 +76,7 @@ test('arguments before the first positional belong to otw, the rest to the scrip
     ['topology', { file: 'capture.pcapng' }],
   ]);
 
-  await assert.rejects(main(['script.js'], handlers), { code: 'EUSAGE', message: 'script.js is not a command of otw. A script file runs with otw -f script.js, a ready-made script with otw -s script.js' });
+  await assert.rejects(main(['script.js'], handlers), { code: 'EUSAGE', message: 'Unknown command: script.js' });
   await assert.rejects(main(['-f', 'script.js', '-s', 'ping'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['--nope'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['-i'], handlers), { code: 'EUSAGE' });
@@ -181,14 +181,14 @@ test('a script run through otw gets wire, the constants, its own arguments and t
   });
 });
 
-test('-f takes only files and -s only ready-made scripts, and each one points at the other', () => {
+test('-f takes only files and -s only ready-made scripts', () => {
   const noFile = run('-f', 'discovery');
   const noScript = run('-s', 'nothingLikeThis');
 
   assert.equal(noFile.status, 1);
-  assert.equal(noFile.stderr.trim(), 'otw: There is no file discovery. The ready-made script discovery runs with otw -s discovery');
+  assert.equal(noFile.stderr.trim(), 'otw: No such file: discovery');
   assert.equal(noScript.status, 1);
-  assert.match(noScript.stderr, /^otw: There is no ready-made script nothingLikeThis\. There are: .*discovery.*\. A file runs with otw -f nothingLikeThis/);
+  assert.equal(noScript.stderr.trim(), 'otw: No such script: nothingLikeThis');
 });
 
 test('a script is a command: every event is printed, done is the summary, and its failure is the failure of otw', () => {
