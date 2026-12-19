@@ -53,7 +53,8 @@ test('arguments before the first positional belong to otw, the rest to the scrip
   const handlers = recordingHandlers();
 
   await main(['-i', 'en0', '-f', 'script.js', '8.8.8.8', '-i', 'x', '--help', '--count=4'], handlers);
-  await main(['--file', 'ping', '--', '--target', '8.8.8.8'], handlers);
+  await main(['--script', 'ping', '--', '--target', '8.8.8.8'], handlers);
+  await main(['-s', 'ping', '8.8.8.8'], handlers);
   await main(['--iface=eth0'], handlers);
   await main([], handlers);
   await main(['docs', 'icmp'], handlers);
@@ -63,8 +64,9 @@ test('arguments before the first positional belong to otw, the rest to the scrip
   await main(['topology', 'capture.pcapng'], handlers);
 
   assert.deepEqual(handlers.calls, [
-    ['script', { iface: 'en0', file: 'script.js', scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
-    ['script', { iface: null, file: 'ping', scriptArguments: ['--target', '8.8.8.8'] }],
+    ['script', { iface: 'en0', file: 'script.js', readyMade: false, scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
+    ['script', { iface: null, file: 'ping', readyMade: true, scriptArguments: ['--target', '8.8.8.8'] }],
+    ['script', { iface: null, file: 'ping', readyMade: true, scriptArguments: ['8.8.8.8'] }],
     ['shell', { iface: 'eth0' }],
     ['shell', { iface: null }],
     ['docs', { protocol: 'icmp', iface: null }],
@@ -74,7 +76,8 @@ test('arguments before the first positional belong to otw, the rest to the scrip
     ['topology', { file: 'capture.pcapng' }],
   ]);
 
-  await assert.rejects(main(['script.js'], handlers), { code: 'EUSAGE', message: 'script.js is not a command of otw. To run a script: otw -f script.js' });
+  await assert.rejects(main(['script.js'], handlers), { code: 'EUSAGE', message: 'script.js is not a command of otw. A script file runs with otw -f script.js, a ready-made script with otw -s script.js' });
+  await assert.rejects(main(['-f', 'script.js', '-s', 'ping'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['--nope'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['-i'], handlers), { code: 'EUSAGE' });
 });
@@ -176,6 +179,16 @@ test('a script run through otw gets wire, the constants, its own arguments and t
     sameNamespace: true,
     built: 36,
   });
+});
+
+test('-f takes only files and -s only ready-made scripts, and each one points at the other', () => {
+  const noFile = run('-f', 'discovery');
+  const noScript = run('-s', 'nothingLikeThis');
+
+  assert.equal(noFile.status, 1);
+  assert.equal(noFile.stderr.trim(), 'otw: There is no file discovery. The ready-made script discovery runs with otw -s discovery');
+  assert.equal(noScript.status, 1);
+  assert.match(noScript.stderr, /^otw: There is no ready-made script nothingLikeThis\. There are: .*discovery.*\. A file runs with otw -f nothingLikeThis/);
 });
 
 test('a script is a command: every event is printed, done is the summary, and its failure is the failure of otw', () => {
