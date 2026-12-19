@@ -53,6 +53,9 @@
   "craft-by-hand": {
     "title": "Craft a packet byte for byte"
   },
+  "scripts": {
+    "title": "Write a script: a command, a shell function and an import in one file"
+  },
   "standalone-binary": {
     "title": "Scripts for otw, and building it as a single binary"
   }

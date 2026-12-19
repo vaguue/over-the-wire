@@ -2,9 +2,10 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { Duplex, PassThrough, Readable } from 'node:stream';
 import { inspect } from 'node:util';
+import { once } from 'node:events';
 
 import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, BluetoothWire } from '#lib/index';
-import { discovery, Script } from 'over-the-wire/scripts';
+import { discovery, Run } from 'over-the-wire/scripts';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 const H4 = { linktype: LinkLayerType.LINKTYPE_BLUETOOTH_HCI_H4, name: 'hci0' };
@@ -428,19 +429,20 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   const wire = otw({ topology: true, system });
   const answers = [];
 
-  const running = await discovery(wire, { timeout: 100 });
+  const running = discovery(wire, { timeout: 100 });
 
-  running.on('answer', (record) => {
+  running.on('answer', ({ record }) => {
     answers.push(`${record.type} ${record.name}`);
   });
 
-  assert.ok(running instanceof Script);
-  assert.equal(inspect(running), '<Script discovery | running>');
+  assert.ok(running instanceof Run);
+  assert.equal(inspect(running), '<Run discovery | running>');
 
-  const { topology: discovered, asked, answered } = await running.result();
+  const [{ topology: discovered, asked, answered }] = await once(running, 'done');
+  await once(running, 'end');
   const [device] = devices;
 
-  assert.equal(inspect(running), '<Script discovery | ended>');
+  assert.equal(inspect(running), '<Run discovery | ended>');
   assert.equal(discovered, wire.topology);
   assert.deepEqual(device.options, { iface: 'en0', filter: 'udp port 5353' });
   assert.equal(device.destroyed, true);
@@ -468,30 +470,28 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   assert.equal(printer.details.model, 'LaserJet 400');
 
   const apart = topology();
-  await (await discovery(otw({ system }), { topology: apart, timeout: 100 })).result();
+  await once(discovery(otw({ system }), { topology: apart, timeout: 100 }), 'end');
 
   assert.equal(deviceAt(apart.picture(), PRINTER.mac).kind, 'printer');
 
-  const ownPicture = await (await discovery(otw({ system }), { timeout: 100 })).result();
+  const [ownPicture] = await once(discovery(otw({ system }), { timeout: 100 }), 'done');
 
   assert.equal(deviceAt(ownPicture.topology.picture(), PRINTER.mac).kind, 'printer');
 });
 
-test('a script that is destroyed lets go of what it holds, and a failure reaches whoever listens or waits', async () => {
+test('a script that is stopped lets go of what it holds, and a failure reaches whoever listens', async () => {
   const { devices, system } = networkWithAPrinter();
-  const stopped = await discovery(otw({ system }), { timeout: 60000 });
-  const closed = new Promise((resolve) => {
-    stopped.once('close', resolve);
-  });
+  const stopped = discovery(otw({ system }), { timeout: 60000 });
 
   stopped.once('question', () => {
-    stopped.destroy();
+    stopped.stop();
   });
 
-  await closed;
+  await once(stopped, 'end');
+  await stopped.stop();
 
   assert.equal(devices[0].destroyed, true);
-  assert.equal(inspect(stopped), '<Script discovery | destroyed>');
+  assert.equal(inspect(stopped), '<Run discovery | stopped>');
 
   const withoutInterface = {
     openDevice() {
@@ -499,15 +499,8 @@ test('a script that is destroyed lets go of what it holds, and a failure reaches
     },
   };
 
-  const failing = await discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 });
-
-  await assert.rejects(failing.result(), { code: 'ENODEV' });
-
-  const heard = await new Promise((resolve) => {
-    discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 }).then((running) => {
-      running.once('error', resolve);
-    });
-  });
+  const failing = discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 });
+  const [heard] = await once(failing, 'error');
 
   assert.equal(heard.code, 'ENODEV');
 });

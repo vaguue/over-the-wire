@@ -72,6 +72,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [Capture traffic into a pcapng file](./recipes/capture-to-file.md)
 - [Read a capture file](./recipes/read-capture-file.md)
 - [Craft a packet byte for byte](./recipes/craft-by-hand.md)
+- [Write a script: a command, a shell function and an import in one file](./recipes/scripts.md)
 - [Scripts for `otw`, and building it as a single binary](./recipes/standalone-binary.md)
 
 ## Documentation
