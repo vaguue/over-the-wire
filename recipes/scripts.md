@@ -5,13 +5,18 @@ import { icmp } from 'over-the-wire';
 
 export const options = {
   protocols: ['ipv4'],
+  args: {
+    target: { required: true },
+    count: { default: 4 },
+    timeout: { default: 1000 },
+  },
 };
 
 export async function setup(wire) {
   this.capture = await wire.capture(wire.filter().icmp());
 }
 
-export default async function* ping(wire, { target, count = 4, timeout = 1000 }) {
+export default async function* ping(wire, { target, count, timeout }) {
   let received = 0;
 
   for (let sequence = 1; sequence <= count; sequence++) {
@@ -41,7 +46,7 @@ export function teardown() {
 ```
 
 ```bash
-otw -i en0 -f ping.js -- --target 192.168.1.1 --count 2
+otw -i en0 -f ping.js 192.168.1.1 --count 2
 ```
 
 ```
@@ -55,6 +60,7 @@ reply { sequence: 2, ms: 1.47 }
 A script only declares. It never runs itself and imports nothing but the library; running it is the job of `otw`.
 
 - `options`: its settings. `protocols` is what it needs the wire to speak, `supported_os` the systems it runs on (`linux`, `mac`, `windows`).
+- `options.args`: the arguments it takes, by name. `{ required: true }` marks one it cannot run without; those are also taken by position, in the order they are declared. `{ default: 4 }` is the value when it is not given. The hooks get them filled in, and without a required one `otw` prints the usage and runs nothing: `Usage: otw -f ping.js <target> [--count 4] [--timeout 1000]`. In a program the run fails with `ping needs target`.
 - `setup(wire, args)`: opens what the script holds and puts it on `this`. Optional.
 - `default(wire, args)`: the program. When it settles, the script is over, so it leaves nothing running behind.
 - `teardown(wire, args)`: lets go of what `setup` put on `this`. Optional. It runs once, whether the script ended, failed or was stopped, and also when `setup` failed halfway, hence `this.capture?.destroy()`.

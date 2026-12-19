@@ -197,9 +197,16 @@ test('a script is a command: every event is printed, done is the summary, and it
   const generator = path.join(directory, 'countByYield.mjs');
 
   fs.writeFileSync(script, `
-    export const options = { protocols: ['ipv4'] };
+    export const options = {
+      protocols: ['ipv4'],
+      args: {
+        upTo: { default: 2 },
+        fail: { default: false },
+        failAtOnce: { default: false },
+      },
+    };
 
-    export function setup(wire, { failAtOnce = false }) {
+    export function setup(wire, { failAtOnce }) {
       if (failAtOnce) {
         throw new Error('could not even start');
       }
@@ -207,7 +214,7 @@ test('a script is a command: every event is printed, done is the summary, and it
       this.iface = wire.iface;
     }
 
-    export default async function count(wire, { upTo = 2, fail = false }) {
+    export default async function count(wire, { upTo, fail }) {
       for (let number = 1; number <= upTo; number++) {
         this.emit('number', { number });
       }
@@ -225,8 +232,17 @@ test('a script is a command: every event is printed, done is the summary, and it
   `);
 
   fs.writeFileSync(generator, `
-    export default async function* count(wire, { upTo = 2 }) {
-      for (let number = 1; number <= upTo; number++) {
+    export const options = {
+      args: {
+        from: { required: true },
+        upTo: { required: true },
+        step: { default: 1 },
+        label: {},
+      },
+    };
+
+    export default async function* count(wire, { from, upTo, step }) {
+      for (let number = from; number <= upTo; number += step) {
         yield { event: 'number', number };
       }
 
@@ -235,7 +251,8 @@ test('a script is a command: every event is printed, done is the summary, and it
   `);
 
   const counted = run('-i', 'lo0', '-f', script, '--', '--upTo', '3');
-  const yielded = run('-i', 'lo0', '-f', generator, '--', '--upTo', '2');
+  const yielded = run('-i', 'lo0', '-f', generator, '1', '--upTo', '2');
+  const lacking = run('-i', 'lo0', '-f', generator, '1');
   const failed = run('-i', 'lo0', '-f', script, '--', '--fail');
   const failedAtOnce = run('-i', 'lo0', '-f', script, '--', '--failAtOnce');
 
@@ -256,6 +273,10 @@ test('a script is a command: every event is printed, done is the summary, and it
     'number { number: 2 }',
     '{ counted: 2 }',
   ]);
+
+  assert.equal(lacking.status, 1);
+  assert.equal(lacking.stdout, '');
+  assert.equal(lacking.stderr.trim(), `Usage: otw -f ${generator} <from> <upTo> [--step 1] [--label ...]`);
 
   assert.notEqual(failed.status, 0);
   assert.match(failed.stdout, /number { number: 2 }/);
