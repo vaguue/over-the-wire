@@ -91,5 +91,5 @@ wire.close();
 - A handler gets the whole event as one object, the `event` field included. `error` carries what the script threw, `end` comes last in every case.
 - `run.stop()` stops it and resolves when `teardown` is over. `for await (const event of run)` reads the same events in a loop and throws what the script threw. `run.stream()` is the same as a stream.
 - In the shell the ready-made scripts are in `Scripts`, with no import: `run = Scripts.ping(wire, { target: '192.168.1.1' })`, `run.on('reply', console.log)`, `run.stop()`. `.reset` stops every run, waits for the teardowns, then closes the captures and sockets.
-- As a command, `otw -f ./my-script.js -- --target 192.168.1.1`, or `otw -f ping` for a ready-made one by its name, every event is printed as it arrives and `done` as the summary. Ctrl+C stops the run and lets `teardown` finish. A script that throws makes `otw` exit with an error.
+- As a command, `otw -f ./my-script.js -- --target 192.168.1.1`, or `otw -s ping 192.168.1.1` for a ready-made one by its name, every event is printed as it arrives and `done` as the summary. Ctrl+C stops the run and lets `teardown` finish. A script that throws makes `otw` exit with an error.
 - A file of your own runs in a program the same way: `import { run } from 'over-the-wire/scripts'`, `import * as mine from './my-script.js'`, `run(mine, wire, args)`.
