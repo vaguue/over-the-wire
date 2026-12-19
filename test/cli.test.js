@@ -219,7 +219,7 @@ test('.reset stops every capture and script the shell has started, and the wire 
   let tornDown = false;
 
   const capture = await session.wire.capture();
-  const waiting = script('waiting', async (started) => {
+  const waiting = script('waiting', {}, async (started) => {
     started.onDestroy(() => {
       tornDown = true;
     });

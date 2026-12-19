@@ -2,9 +2,11 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { Duplex } from 'node:stream';
 
-import otw, { Packet, arp, icmp, dns } from '#lib/index';
+import otw, { Packet, Wire, arp, icmp, dns } from '#lib/index';
+import { openSession } from '#lib/cli/session';
+import { options as pingOptions } from '#lib/scripts/ping';
 import { installExpect } from '#lib/expect';
-import { Script, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
+import { Script, script, isAvailable, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 
@@ -296,4 +298,41 @@ test('dig asks a resolver and reports every record of the answer', async () => {
   assert.equal(devices[0].sent[0].layers.IPv4.dst, '1.1.1.1');
 
   wire.close();
+});
+
+test('a script says what it works over, and a wire that does not speak it is refused', async () => {
+  const { wire } = fakeNetwork();
+  const bluetooth = otw({ iface: 'hci0', system: { platform: 'linux' } });
+
+  assert.deepEqual(pingOptions, { protocols: ['ipv4'] });
+  assert.equal(ping.options, pingOptions);
+  assert.deepEqual(bluetooth.speaks, ['bluetooth']);
+  assert.equal(isAvailable(ping, wire), true);
+  assert.equal(isAvailable(ping, bluetooth), false);
+
+  await assert.rejects(ping(bluetooth, { target: FAR_HOST }).result(), {
+    code: 'ENOTSUPPORTED',
+    message: 'ping works over ipv4, this wire speaks bluetooth',
+  });
+
+  const onlyOnLinux = script('onlyOnLinux', { supported_os: ['linux'] }, async (running) => {
+    running.end(true);
+  });
+
+  assert.equal(await onlyOnLinux(bluetooth).result(), true);
+  await assert.rejects(onlyOnLinux(wire).result(), { code: 'ENOTSUPPORTED', message: 'onlyOnLinux supports linux, this system is darwin' });
+
+  wire.close();
+});
+
+test('the shell offers only the scripts its wire can run', () => {
+  const overBluetooth = openSession({ iface: 'hci0' });
+  const overEthernet = openSession({ iface: 'en0' });
+
+  assert.equal(overBluetooth.globals.Scripts.ping, undefined);
+  assert.equal(overBluetooth.globals.Scripts.discovery, undefined);
+  assert.equal(typeof overBluetooth.globals.Scripts.script, 'function');
+  assert.equal(overEthernet.globals.Scripts.ping, ping);
+
+  Wire.defaults.iface = null;
 });

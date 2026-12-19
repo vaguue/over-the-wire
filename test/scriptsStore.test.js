@@ -16,7 +16,7 @@ const GREETING = `
 import { icmp } from 'over-the-wire';
 import { script } from 'over-the-wire/scripts';
 
-const greeting = script('greeting', async (running) => {
+const greeting = script('greeting', {}, async (running) => {
   running.end({ echo: icmp.ECHO_REQUEST });
 });
 
@@ -26,7 +26,7 @@ export { greeting };
 const PING = `
 import { script } from 'over-the-wire/scripts';
 
-const ping = script('ping', async (running) => {
+const ping = script('ping', {}, async (running) => {
   running.end({ fetched: true });
 });
 
@@ -95,8 +95,8 @@ test('update fetches a newer set, checks every file and the fetched scripts take
 
   const listed = await listedScripts({ directory, otwVersion: '2.1.0' });
 
-  assert.deepEqual(listed.find(({ name }) => name === 'ping'), { name: 'ping', version: NEWER, origin: 'fetched' });
-  assert.deepEqual(listed.find(({ name }) => name === 'dig'), { name: 'dig', version: SCRIPTS_VERSION, origin: 'built in' });
+  assert.deepEqual(listed.find(({ name }) => name === 'ping'), { name: 'ping', version: NEWER, origin: 'fetched', protocols: [] });
+  assert.deepEqual(listed.find(({ name }) => name === 'dig'), { name: 'dig', version: SCRIPTS_VERSION, origin: 'built in', protocols: ['ipv4'] });
 
   forgetScripts({ directory, log: silent });
 
@@ -186,7 +186,7 @@ test('otw update, otw scripts and otw scripts reset work on the store of this us
   const listed = run('scripts');
 
   assert.equal(listed.status, 0, listed.stderr);
-  assert.match(listed.stdout, new RegExp(`^ping\\s+${SCRIPTS_VERSION}\\s+built in$`, 'm'));
+  assert.match(listed.stdout, new RegExp(`^ping\\s+${SCRIPTS_VERSION}\\s+built in\\s+ipv4$`, 'm'));
 
   const unreachable = run('update');
 
