@@ -181,8 +181,16 @@ test('a script that returns an emitter is a command: what it reports is printed,
 
     export const options = { protocols: ['ipv4'] };
 
-    export default function count(wire, { upTo = 2, fail = false } = {}) {
+    export default function count(wire, { upTo = 2, fail = false, failAtOnce = false } = {}) {
       const running = new Script('count');
+
+      if (failAtOnce) {
+        Promise.reject(new Error('could not even start')).catch((err) => {
+          running.destroy(err);
+        });
+
+        return running;
+      }
 
       setImmediate(() => {
         for (let number = 1; number <= upTo; number++) {
@@ -203,6 +211,7 @@ test('a script that returns an emitter is a command: what it reports is printed,
 
   const counted = run('-i', 'lo0', script, '--upTo', '3');
   const failed = run('-i', 'lo0', script, '--fail');
+  const failedAtOnce = run('-i', 'lo0', script, '--failAtOnce');
 
   fs.rmSync(directory, { recursive: true });
 
@@ -216,6 +225,9 @@ test('a script that returns an emitter is a command: what it reports is printed,
 
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /counted too far/);
+  assert.notEqual(failedAtOnce.status, 0);
+  assert.match(failedAtOnce.stderr, /could not even start/);
+  assert.doesNotMatch(failedAtOnce.stderr, /Emitted 'error' event/);
 });
 
 test('the shell settles what is typed before printing it', async () => {
