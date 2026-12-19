@@ -1,13 +1,19 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Duplex } from 'node:stream';
+import { once } from 'node:events';
 
 import otw, { Packet, Wire, arp, icmp, dns } from '#lib/index';
 import { openSession } from '#lib/cli/session';
 import { runFile } from '#lib/cli/run';
+import { isAvailable, unsupportedReason } from '#lib/scripts/support';
 import { options as pingOptions } from '#lib/scripts/ping';
 import { installExpect } from '#lib/expect';
-import { Script, catalogue, isAvailable, unsupportedReason, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
+import { run, Run, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
+import { active as activeRuns } from '#lib/scripts/runtime';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 
@@ -159,49 +165,49 @@ const fakeNetwork = () => {
   return { devices, wire: otw({ system }) };
 };
 
-const collected = (running, event) => {
-  const values = [];
+const heardFrom = async (running) => {
+  const heard = { done: null };
 
-  running.on(event, (value) => {
-    values.push(value);
-  });
+  for await (const { event, ...values } of running) {
+    if (event === 'done') {
+      heard.done = values;
+    }
+    else {
+      heard[event] = [...(heard[event] ?? []), values];
+    }
+  }
 
-  return values;
+  return heard;
 };
 
 test('arping tells who has an address, or that nobody answered', async () => {
   const { wire } = fakeNetwork();
-  const running = await arping(wire, { target: NEIGHBOUR.address, timeout: 100 });
-  const answers = collected(running, 'answer');
+  const running = arping(wire, { target: NEIGHBOUR.address, timeout: 100 });
 
-  assert.ok(running instanceof Script);
+  assert.ok(running instanceof Run);
 
-  const found = await running.result();
+  const { done: found } = await heardFrom(running);
 
   assert.equal(found.mac, NEIGHBOUR.mac);
   assert.equal(found.iface, 'en0');
   assert.equal(typeof found.ms, 'number');
-  assert.deepEqual(answers, [found]);
 
-  const nobody = await (await arping(wire, { target: '192.168.1.77', timeout: 50 })).result();
+  const { done: nobody } = await heardFrom(arping(wire, { target: '192.168.1.77', timeout: 50 }));
 
   assert.deepEqual(nobody, { target: '192.168.1.77', iface: 'en0', mac: null, ms: null });
 
-  await assert.rejects((await arping(wire)).result(), { code: 'EINVAL', message: 'arping needs target: arping(wire, { target }), or otw arping --target ...' });
+  await assert.rejects(heardFrom(arping(wire)), { message: 'arping needs target: otw arping --target 192.168.1.1' });
 
   wire.close();
 });
 
 test('arpScan asks a whole network and reports every host as it answers', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = await arpScan(wire, { network: '192.168.1.0/26', timeout: 50 });
-  const hosts = collected(running, 'host');
+  const { host: hosts, done } = await heardFrom(arpScan(wire, { network: '192.168.1.0/26', timeout: 50 }));
 
-  const { hosts: found } = await running.result();
-
-  assert.deepEqual(found, hosts);
-  assert.deepEqual(found.map(({ address }) => address).sort(), [ROUTER.address, NEIGHBOUR.address].sort());
-  assert.equal(found.find(({ address }) => address === NEIGHBOUR.address).mac, NEIGHBOUR.mac);
+  assert.deepEqual(done.hosts, hosts);
+  assert.deepEqual(hosts.map(({ address }) => address).sort(), [ROUTER.address, NEIGHBOUR.address].sort());
+  assert.equal(hosts.find(({ address }) => address === NEIGHBOUR.address).mac, NEIGHBOUR.mac);
   assert.equal(devices[0].sent.length, 64);
 
   wire.close();
@@ -209,56 +215,50 @@ test('arpScan asks a whole network and reports every host as it answers', async 
 
 test('ping reports every reply and how many came back', async () => {
   const { wire } = fakeNetwork();
-  const running = await ping(wire, { target: FAR_HOST, count: 3, interval: 0, timeout: 100 });
-  const replies = collected(running, 'reply');
+  const { reply: replies, done } = await heardFrom(ping(wire, { target: FAR_HOST, count: 3, interval: 0, timeout: 100 }));
 
-  assert.deepEqual(await running.result(), { target: FAR_HOST, transmitted: 3, received: 3 });
+  assert.deepEqual(done, { target: FAR_HOST, transmitted: 3, received: 3 });
   assert.deepEqual(replies.map(({ sequence }) => sequence), [1, 2, 3]);
   assert.equal(replies[0].bytes, 16);
 
-  const silent = await ping(wire, { target: '192.168.1.50', count: 2, interval: 0, timeout: 30 });
-  const timeouts = collected(silent, 'timeout');
+  const silent = await heardFrom(ping(wire, { target: '192.168.1.50', count: 2, interval: 0, timeout: 30 }));
 
-  assert.deepEqual(await silent.result(), { target: '192.168.1.50', transmitted: 2, received: 0 });
-  assert.deepEqual(timeouts, [{ sequence: 1 }, { sequence: 2 }]);
+  assert.deepEqual(silent.done, { target: '192.168.1.50', transmitted: 2, received: 0 });
+  assert.deepEqual(silent.timeout, [{ sequence: 1 }, { sequence: 2 }]);
 
   wire.close();
 });
 
-test('ping stops when it is destroyed', async () => {
+test('ping stops at once when it is stopped, in the middle of its pause', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = await ping(wire, { target: FAR_HOST, count: 100, interval: 60000, timeout: 100 });
+  const running = ping(wire, { target: FAR_HOST, count: 100, interval: 60000, timeout: 100 });
 
-  await new Promise((resolve) => {
-    running.once('reply', () => {
-      running.destroy();
-    });
-
-    running.once('close', resolve);
+  running.once('reply', () => {
+    running.stop();
   });
+
+  await once(running, 'end');
 
   await new Promise((resolve) => {
     setTimeout(resolve, 20);
   });
 
   assert.equal(devices[0].sent.length, 1);
+  assert.equal(activeRuns.size, 0);
 
   wire.close();
 });
 
 test('traceroute reports every hop until the target answers', async () => {
   const { wire } = fakeNetwork();
-  const running = await traceroute(wire, { target: FAR_HOST, timeout: 100 });
-  const hops = collected(running, 'hop');
+  const { hop: hops, done } = await heardFrom(traceroute(wire, { target: FAR_HOST, timeout: 100 }));
 
-  const { target, hops: travelled, reached } = await running.result();
+  assert.equal(done.target, FAR_HOST);
+  assert.equal(done.reached, true);
+  assert.deepEqual(done.hops, hops);
+  assert.deepEqual(hops.map(({ hop, address }) => `${hop} ${address}`), ['1 192.168.1.1', '2 10.20.0.1', `3 ${FAR_HOST}`]);
 
-  assert.equal(target, FAR_HOST);
-  assert.equal(reached, true);
-  assert.deepEqual(travelled, hops);
-  assert.deepEqual(travelled.map(({ hop, address }) => `${hop} ${address}`), ['1 192.168.1.1', '2 10.20.0.1', `3 ${FAR_HOST}`]);
-
-  const short = await (await traceroute(wire, { target: FAR_HOST, maxHops: 2, timeout: 100 })).result();
+  const { done: short } = await heardFrom(traceroute(wire, { target: FAR_HOST, maxHops: 2, timeout: 100 }));
 
   assert.equal(short.reached, false);
   assert.equal(short.hops.length, 2);
@@ -268,18 +268,15 @@ test('traceroute reports every hop until the target answers', async () => {
 
 test('synScan tells open, closed and filtered ports apart', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = await synScan(wire, { target: NEIGHBOUR.address, ports: [OPEN_PORT, CLOSED_PORT, SILENT_PORT], timeout: 30 });
-  const ports = collected(running, 'port');
+  const { port: ports, done } = await heardFrom(synScan(wire, { target: NEIGHBOUR.address, ports: [OPEN_PORT, CLOSED_PORT, SILENT_PORT], timeout: 30 }));
 
-  const { ports: found } = await running.result();
-
-  assert.deepEqual(found, [
+  assert.deepEqual(done.ports, [
     { port: OPEN_PORT, state: 'open' },
     { port: CLOSED_PORT, state: 'closed' },
     { port: SILENT_PORT, state: 'filtered' },
   ]);
 
-  assert.deepEqual(ports, found);
+  assert.deepEqual(ports, done.ports);
   assert.equal(devices[0].sent.filter(({ layers }) => layers.TCP.dst === SILENT_PORT).length, 2);
 
   wire.close();
@@ -287,16 +284,35 @@ test('synScan tells open, closed and filtered ports apart', async () => {
 
 test('dig asks a resolver and reports every record of the answer', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = await dig(wire, { name: 'example.com', resolver: '1.1.1.1', timeout: 100 });
-  const records = collected(running, 'answer');
+  const { answer: records, done } = await heardFrom(dig(wire, { name: 'example.com', resolver: '1.1.1.1', timeout: 100 }));
 
-  const { rcode, answers, ms } = await running.result();
-
-  assert.equal(rcode, 0);
-  assert.equal(typeof ms, 'number');
-  assert.deepEqual(answers.map(({ rdata }) => String(rdata)), RESOLVED);
-  assert.deepEqual(records.map(({ rdata }) => String(rdata)), RESOLVED);
+  assert.equal(done.rcode, 0);
+  assert.equal(typeof done.ms, 'number');
+  assert.deepEqual(done.answers.map(({ rdata }) => String(rdata)), RESOLVED);
+  assert.deepEqual(records.map(({ record }) => String(record.rdata)), RESOLVED);
   assert.equal(devices[0].sent[0].layers.IPv4.dst, '1.1.1.1');
+
+  wire.close();
+});
+
+test('the script of the recipe on writing scripts runs as it is written', async () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const recipe = fs.readFileSync(path.join(here, '..', 'recipes', 'scripts.md'), 'utf8');
+  const [, source] = recipe.match(/```javascript\n([\s\S]*?)```/);
+  const file = path.join(here, '.script-of-the-recipe.mjs');
+
+  fs.writeFileSync(file, source);
+
+  const script = await import(pathToFileURL(file).href).finally(() => {
+    fs.rmSync(file);
+  });
+
+  const { wire, devices } = fakeNetwork();
+  const { reply: replies, done } = await heardFrom(run(script, wire, { target: FAR_HOST, count: 2, timeout: 100 }));
+
+  assert.deepEqual(replies.map(({ sequence }) => sequence), [1, 2]);
+  assert.deepEqual(done, { target: FAR_HOST, transmitted: 2, received: 2 });
+  assert.equal(devices[0].destroyed, true);
 
   wire.close();
 });
@@ -306,8 +322,6 @@ test('a script says what it works over, and otw refuses to run it on a wire that
   const bluetooth = otw({ iface: 'hci0', system: { platform: 'linux' } });
 
   assert.deepEqual(pingOptions, { protocols: ['ipv4'] });
-  assert.equal(catalogue.ping.default, ping);
-  assert.equal(catalogue.ping.options, pingOptions);
   assert.deepEqual(bluetooth.speaks, ['bluetooth']);
   assert.equal(isAvailable(pingOptions, wire), true);
   assert.equal(isAvailable(pingOptions, bluetooth), false);
@@ -324,14 +338,18 @@ test('a script says what it works over, and otw refuses to run it on a wire that
   wire.close();
 });
 
-test('the shell offers only the scripts its wire can run', () => {
+test('the shell offers only the scripts its wire can run, wrapped by the same runtime', async () => {
   const overBluetooth = openSession({ iface: 'hci0' });
   const overEthernet = openSession({ iface: 'en0' });
+  const { wire } = fakeNetwork();
 
-  assert.equal(overBluetooth.globals.Scripts.ping, undefined);
-  assert.equal(overBluetooth.globals.Scripts.discovery, undefined);
-  assert.equal(overBluetooth.globals.Scripts.Script, Script);
-  assert.equal(overEthernet.globals.Scripts.ping, ping);
+  assert.deepEqual(Object.keys(overBluetooth.globals.Scripts), []);
+  assert.deepEqual(Object.keys(overEthernet.globals.Scripts).sort(), ['arpScan', 'arping', 'dig', 'discovery', 'ping', 'synScan', 'traceroute']);
+
+  const { done } = await heardFrom(overEthernet.globals.Scripts.ping(wire, { target: FAR_HOST, count: 1, timeout: 100 }));
+
+  assert.deepEqual(done, { target: FAR_HOST, transmitted: 1, received: 1 });
 
   Wire.defaults.iface = null;
+  wire.close();
 });

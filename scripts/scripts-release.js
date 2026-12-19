@@ -9,12 +9,11 @@ const packageRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const { version: otwVersion } = require(path.join(packageRoot, 'package.json'));
 
 const SOURCE = path.join(packageRoot, 'lib', 'scripts');
-const NOT_SCRIPTS = ['index.js', 'script.js', 'version.js'];
+const NOT_SCRIPTS = ['index.js', 'catalogue.js', 'runtime.js', 'support.js', 'version.js'];
 const VERSION_LINE = /const SCRIPTS_VERSION = (\d+);/;
 
 const PUBLIC_NAME_OF = [
   ["'#lib/index'", "'over-the-wire'"],
-  ["'#lib/scripts/script'", "'over-the-wire/scripts'"],
 ];
 
 const INTERNAL_IMPORT = /from '#lib\/[^']+'/;
@@ -24,7 +23,7 @@ const forRelease = (name, source) => {
   const internal = rewritten.match(INTERNAL_IMPORT);
 
   if (internal !== null) {
-    throw new Error(`${name} imports ${internal[0]}: a ready-made script may import only #lib/index and #lib/scripts/script, because a fetched one runs outside the package`);
+    throw new Error(`${name} imports ${internal[0]}: a ready-made script may import only #lib/index, because a fetched one runs outside the package`);
   }
 
   return rewritten;

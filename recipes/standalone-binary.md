@@ -2,34 +2,15 @@
 
 ## A script for `otw`
 
-A script run by `otw <file>` is an ES module in the format of k6: it exports the function to run by default, and its settings as `options`. `otw` makes the wire from its own arguments and calls the function with it.
-
-```javascript
-import { arp } from 'over-the-wire';
-
-export const options = {
-  supported_os: ['linux', 'mac'],
-};
-
-export default async function (wire, args) {
-  const target = args[0];
-  const request = await wire.packet().arp({ opcode: arp.WHO_HAS, protocolDst: target });
-  const answer = await wire.send(request).expect({ timeout: args.timeout ?? 1000 });
-
-  console.log(answer === null ? `no answer from ${target}` : `${target} is at ${answer.layers.ARP.hardwareSrc}`);
-  wire.close();
-}
-```
+A script run by `otw <file>` is an ES module in the format of k6: `options`, `setup`, the program as the default export, `teardown`. `otw` makes the wire from its own arguments, runs the script and prints what it emits. [How to write a script](./scripts.md) has the format in full.
 
 ```bash
-otw -i en0 arping.js -- 192.168.1.1 -timeout 1000
+otw -i en0 arping.js --target 192.168.1.1 --timeout 1000
 ```
 
-- `export default` is the only function `otw` calls, with `(wire, args)`. Whatever else the module declares or exports is its own business. A default export that is not a function is an error.
-- `wire` is the wire of `otw -i <interface>`. `args` carries the positional arguments by index and the options by name: `args[0]`, `args.timeout`.
-- `options.supported_os` lists the systems the script runs on (`linux`, `mac`, `windows`). On another one `otw` stops with a message before the function is called.
 - `import ... from 'over-the-wire'` gives the library inside `otw`, also in the binary, where there is no `node_modules`.
-- A module with no default export is a plain script: it runs top to bottom and makes its own wire with `otw()`.
+- `options.supported_os` lists the systems the script runs on (`linux`, `mac`, `windows`). On another one `otw` stops with a message before anything is called.
+- A default export that is not a function is an error. A module with no default export is a plain script: it runs top to bottom and makes its own wire with `otw()`.
 
 The same script runs through the binary and through `otw` installed with npm.
 
