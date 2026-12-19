@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { PassThrough } from 'node:stream';
 import { inspect } from 'node:util';
+import os from 'node:os';
 
 import otw, { Packet, Wire, icmp, arp, ethernet, dns, dhcp, ntp } from '#lib/index';
 import { answerTo } from '#lib/answers';
@@ -350,4 +351,40 @@ test('layers and the wire print as what they mean, not as what they are made of'
 
   assert.equal(inspect(otw()), '<Wire interface chosen by the routing table>');
   assert.equal(inspect(otw({ iface: 'en0' })), '<Wire en0>');
+});
+
+test('streams print as what they are doing, not as what a stream is made of', async () => {
+  const { SocketStream, socket, Pcap, topology } = await import('#lib/index');
+  const { LiveDevice } = Pcap;
+  const [loopback] = Object.entries(os.networkInterfaces()).find(([, entries]) => entries.some(entry => entry.internal));
+
+  const device = new LiveDevice({ iface: loopback, filter: 'tcp port 80' });
+  const closed = new Promise((resolve) => {
+    device.once('close', resolve);
+  });
+  device.on('error', () => {});
+
+  assert.equal(inspect(device), `<LiveDevice ${loopback} | not open yet | filter tcp port 80>`);
+
+  device.destroy();
+  await closed;
+
+  assert.equal(inspect(device), `<LiveDevice ${loopback} | closed | filter tcp port 80>`);
+
+  const described = new SocketStream({ domain: socket.AF_INET, type: socket.SOCK_DGRAM, kind: 'inet dgram' });
+  const bare = new SocketStream({ domain: socket.AF_INET, type: socket.SOCK_DGRAM });
+
+  assert.equal(inspect(described), '<SocketStream inet dgram | open>');
+  assert.equal(inspect(bare), `<SocketStream family ${socket.AF_INET}, type ${socket.SOCK_DGRAM}, protocol 0 | open>`);
+
+  described.destroy();
+  bare.destroy();
+
+  assert.equal(inspect(described), '<SocketStream inet dgram | closed>');
+
+  assert.equal(inspect(topology()), '<Topology 0 devices | 0 links | 0 packets>');
+  assert.equal(inspect(Pcap.createReadStream({ format: 'pcapng' })), '<PcapNGInputStream reading>');
+  assert.equal(inspect(Pcap.createReadStream({ format: 'pcap' })), '<PcapInputStream reading>');
+  assert.equal(inspect(Pcap.createWriteStream({ format: 'pcapng' })), '<PcapNGOutputStream writing>');
+  assert.equal(inspect(Pcap.createWriteStream({ format: 'pcap' })), '<PcapOutputStream writing>');
 });

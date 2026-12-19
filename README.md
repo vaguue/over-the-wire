@@ -66,11 +66,13 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`macchanger`](./recipes/mac-changer.md)
 - [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
 - [Read a characteristic of a Bluetooth Low Energy device (`gatttool`)](./recipes/bluetooth-gatt.md)
+- [Who is on the network: a picture in the terminal](./recipes/topology.md)
 - [Did my handshake get an answer?](./recipes/handshake-answered.md)
 - [Send a packet and wait for the reply](./recipes/send-and-wait.md)
 - [Capture traffic into a pcapng file](./recipes/capture-to-file.md)
 - [Read a capture file](./recipes/read-capture-file.md)
 - [Craft a packet byte for byte](./recipes/craft-by-hand.md)
+- [Write a script: a command, a shell function and an import in one file](./recipes/scripts.md)
 - [Scripts for `otw`, and building it as a single binary](./recipes/standalone-binary.md)
 
 ## Documentation

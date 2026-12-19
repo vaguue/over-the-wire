@@ -35,6 +35,9 @@
   "bluetooth-gatt": {
     "title": "Read a characteristic of a Bluetooth Low Energy device (gatttool)"
   },
+  "topology": {
+    "title": "Who is on the network: a picture in the terminal"
+  },
   "handshake-answered": {
     "title": "Did my handshake get an answer?"
   },
@@ -49,6 +52,9 @@
   },
   "craft-by-hand": {
     "title": "Craft a packet byte for byte"
+  },
+  "scripts": {
+    "title": "Write a script: a command, a shell function and an import in one file"
   },
   "standalone-binary": {
     "title": "Scripts for otw, and building it as a single binary"
