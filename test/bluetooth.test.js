@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
+import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -257,7 +258,7 @@ test('what the system cannot do with Bluetooth is a rejection with a reason', as
       platform: 'linux',
       openDevice: (options) => {
         opened.push(options);
-        return { destroy() {} };
+        return new PassThrough({ objectMode: true });
       },
     },
   });

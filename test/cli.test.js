@@ -12,6 +12,7 @@ import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
+import { script, running as runningScripts } from 'over-the-wire/scripts';
 
 const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
 
@@ -200,6 +201,71 @@ test('the shell settles what is typed before printing it', async () => {
   Wire.defaults.iface = null;
 
   for (const name of ['wire', 'otw', 'docs', 'ports', 'glob', 'pcap', 'icmp', 'dns', 'tcp', 'udp']) {
+    delete globalThis[name];
+  }
+});
+
+test('.reset stops every capture and script the shell has started, and the wire can be used again', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const { session, finished } = startRepl({ iface: 'lo0', version: '0.0.0', input, output });
+
+  output.resume();
+
+  session.wire.system.openDevice = () => {
+    return new PassThrough({ objectMode: true });
+  };
+
+  let tornDown = false;
+
+  const capture = await session.wire.capture();
+  const waiting = script('waiting', async (started) => {
+    started.onDestroy(() => {
+      tornDown = true;
+    });
+  })(session.wire);
+
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
+  assert.equal(session.wire.captures.size, 1);
+  assert.ok(runningScripts.has(waiting));
+
+  const log = console.log;
+  const logged = [];
+
+  console.log = (line) => {
+    logged.push(line);
+  };
+
+  input.write('.reset\n');
+
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
+  console.log = log;
+
+  assert.deepEqual(logged, ['Stopped 1 capture, 0 sockets, 1 script']);
+  assert.equal(capture.destroyed, true);
+  assert.equal(tornDown, true);
+  assert.equal(waiting.destroyed, true);
+  assert.equal(session.wire.captures.size, 0);
+  assert.equal(runningScripts.has(waiting), false);
+
+  const again = await session.wire.capture();
+
+  assert.equal(again.destroyed, false);
+
+  input.write('.exit\n');
+  await finished;
+
+  assert.equal(again.destroyed, true);
+
+  Wire.defaults.iface = null;
+
+  for (const name of ['wire', 'otw', 'docs', 'ports', 'glob', 'pcap', 'icmp', 'dns', 'tcp', 'udp', 'Scripts']) {
     delete globalThis[name];
   }
 });

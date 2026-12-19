@@ -121,7 +121,7 @@ test('who is on a network: hosts by hardware address, the router by what it forw
   assert.equal(toRouter.label, LAPTOP.address);
   assert.equal(toRouter.packets, REMOTES.length * 2 + 1);
   assert.equal(toPrinter.packets, 2);
-  assert.equal(picture.links.filter(({ kind }) => kind === 'route').length, 1);
+  assert.equal(picture.links.filter(({ evidence }) => evidence === 'forwarding').length, 1);
 });
 
 const ADVERTISING_REPORT = hex(`
@@ -159,12 +159,12 @@ test('who is around on Bluetooth: every advertiser with what it advertises, and 
   assert.deepEqual(sensor.services.map(({ type }) => type), ['Battery (180f)', 'Device Information (180a)']);
   assert.notEqual(unknown, undefined);
 
-  const kinds = picture.links.map(({ kind, to, label }) => `${kind} ${to} ${label}`);
+  const kinds = picture.links.map(({ kind, evidence, to, label }) => `${kind} ${evidence} ${to} ${label}`);
 
   assert.deepEqual(kinds, [
-    'heard bluetooth 11:22:33:44:55:66 -60 dBm',
-    'connection bluetooth 11:22:33:44:55:66 handle 0x0040',
-    'connection bluetooth handle hci0 65 handle 0x0041',
+    'factual advertisement bluetooth 11:22:33:44:55:66 -60 dBm',
+    'factual connection bluetooth 11:22:33:44:55:66 handle 0x0040',
+    'factual connection bluetooth handle hci0 65 handle 0x0041',
   ]);
 
   air.observe(heard(DISCONNECTED));
@@ -253,15 +253,17 @@ test('a host that never exchanges a frame with the router is still tied to it, b
   const linkOf = host => picture.links.filter(({ from, to }) => from === router.id && to === deviceAt(picture, host.mac).id);
 
   assert.equal(router.kind, 'router');
-  assert.deepEqual(linkOf(TV).map(({ kind, evidence }) => `${kind} ${evidence}`), ['gateway arp']);
-  assert.deepEqual(linkOf(CAMERA).map(({ kind, evidence, label }) => `${kind} ${evidence} ${label}`), [`segment heard ${CAMERA.address}`]);
-  assert.equal(picture.links.filter(({ kind, to }) => kind !== 'traffic' && to === deviceAt(picture, LAPTOP.mac).id).length, 0);
+  assert.deepEqual(linkOf(TV).map(({ kind, evidence }) => `${kind} ${evidence}`), ['inferred arp']);
+  assert.deepEqual(linkOf(CAMERA).map(({ kind, evidence, label }) => `${kind} ${evidence} ${label}`), [`inferred heard ${CAMERA.address}`]);
+  assert.equal(picture.links.filter(({ kind, to }) => kind !== 'factual' && to === deviceAt(picture, LAPTOP.mac).id).length, 0);
+  assert.deepEqual([...new Set(picture.links.map(({ kind }) => kind))].sort(), ['factual', 'inferred']);
 
   const drawing = network.render({ columns: 100 });
 
-  assert.ok(drawing.includes('gateway (it asked for the router over ARP)'));
-  assert.ok(drawing.includes('segment (heard on the same link)'));
-  assert.ok(!drawing.split('work-laptop  computer')[0].includes('gateway'));
+  assert.ok(drawing.includes('inferred, it asked for the router over ARP'));
+  assert.ok(drawing.includes('inferred, heard on the same link'));
+  assert.ok(drawing.includes('factual, frames between the two'));
+  assert.ok(drawing.includes('⠤⠤⠤⠤ factual: seen between the two   ⠄⠠ ⠄ inferred: concluded from what each one said'));
 });
 
 test('a topology is a stream to pipe a capture into, and is computed from a capture file or any list of packets', async () => {
