@@ -444,7 +444,7 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
 
   assert.equal(inspect(running), '<Run discovery | ended>');
   assert.equal(discovered, wire.topology);
-  assert.deepEqual(device.options, { iface: 'en0', filter: 'udp port 5353' });
+  assert.deepEqual(device.options, { iface: 'en0', filter: 'udp and udp port 5353' });
   assert.equal(device.destroyed, true);
 
   assert.deepEqual(device.questions, [
