@@ -259,6 +259,7 @@ const waitingScript = (log) => {
     default: async function waiting() {
       this.emit('started', { at: 1 });
       await this.waiting;
+      log.push(`stopped: ${this.signal.aborted}`);
       this.emit('done', { waited: true });
     },
     teardown(wire) {
@@ -322,7 +323,7 @@ test('a run keeps what was emitted before anybody listened, both styles look the
   await once(stopped, 'end');
   await stopped.stop();
 
-  assert.deepEqual(log, ['torn down, wire has 0 capture']);
+  assert.deepEqual(log, ['torn down, wire has 0 capture', 'stopped: true']);
   assert.equal(inspect(stopped), '<Run waiting | stopped>');
   assert.equal(activeRuns.has(stopped), false);
 
@@ -417,7 +418,7 @@ test('.reset stops every capture and script the shell has started, and the wire 
 
   assert.deepEqual(logged, ['Stopped 1 capture, 0 sockets, 1 script']);
   assert.equal(capture.destroyed, true);
-  assert.deepEqual(tornDown, ['torn down, wire has 1 capture']);
+  assert.deepEqual(tornDown, ['torn down, wire has 1 capture', 'stopped: true']);
   assert.equal(session.wire.captures.size, 0);
   assert.equal(activeRuns.has(waiting), false);
 

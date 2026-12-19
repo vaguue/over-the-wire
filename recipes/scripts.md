@@ -64,6 +64,7 @@ All three are declared with `function`, not as arrows, because they share `this`
 
 - A generator, `async function*`, yields its events: `yield { event: 'reply', sequence }`. It fits a script that goes step by step, and it stops by itself at the next `yield` when the run is stopped.
 - A plain `async function` emits them: `this.emit('reply', { sequence })`. It fits a script that answers to callbacks, several captures at once for example. `this.emit` works in a generator too.
+- `this.signal` is an `AbortSignal` that fires when the run is stopped. Give it to whatever waits, `setTimeout(ms, undefined, { signal: this.signal })` from `node:timers/promises`, or check `this.signal.aborted` in a loop, so a stopped script does not wait out its pause or start another round.
 
 Nothing outside the file can tell which one it is. The last event is `done`, with the summary; the function returns nothing.
 

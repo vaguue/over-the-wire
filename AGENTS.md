@@ -15,6 +15,7 @@ A script in `lib/scripts/` only exports an interface: `options`, `setup`, `defau
 - The three hooks take `(wire, args)` and share state through `this`. They are declared with `function`, `async function` or `async function*`, never as arrows.
 - `setup` puts resources on `this` and returns nothing. `teardown` releases them and has to survive a `setup` that failed halfway.
 - `default` is either an `async function*` that yields `{ event, ...data }` or an `async function` that calls `this.emit(event, data)`. A step-by-step script is a generator; a script driven by callbacks emits.
+- A script that pauses or loops for long gives `this.signal` to what it waits on, so `stop()` takes effect at once.
 - `default` returns nothing. The summary is the last event, `done`. When `default` settles nothing of the script is still running.
 - Only the script itself is exported: no helpers, and no exports gathered at the bottom of the file.
 - Running is the runtime's job, `lib/scripts/runtime.js`. A new script is added to `lib/scripts/catalogue.js`, which the shell and `otw <name>` read, and gets one line in `lib/scripts/index.js`, the fixed list of the library.
