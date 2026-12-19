@@ -29,4 +29,4 @@ wire.close();
 - Any number of `expect()` wait on one interface at the same time, and each packet that arrives goes to the one it is an answer to. So a network of 256 addresses takes about a second, not a second for each address that is silent.
 - An ARP packet is a `who-has` request unless `opcode` says otherwise.
 
-The same thing ready-made is the script `arpScan`: `otw arpScan` as a command, with the options as `--name value`; `Scripts.arpScan` in the `otw` shell; `import { arpScan } from 'over-the-wire/scripts'` in a program. `await arpScan(wire, { network: '192.168.1.0/24' })` gives the running script, which emits `host` with `{ address, mac }` as each one answers and ends with `{ hosts }`; its `result()` is a promise of that, `destroy()` stops it.
+The same thing ready-made is the script `arpScan`: `otw arpScan` as a command, with the options as `--name value`; `Scripts.arpScan` in the `otw` shell; `import { arpScan } from 'over-the-wire/scripts'` in a program. `arpScan(wire, { network: '192.168.1.0/24' })` gives a [run](./scripts.md), which emits `host` with `{ address, mac }` as each one answers and `done` with `{ hosts }`; `stop()` stops it.

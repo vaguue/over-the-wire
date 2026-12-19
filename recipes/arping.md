@@ -27,4 +27,4 @@ wire.close();
 - A field that is written stays as written, so a request in somebody else's name is `arp({ opcode: arp.WHO_HAS, hardwareSrc, protocolSrc, protocolDst })`.
 - Without `await` nothing is filled in: the packet is the ARP header alone, with zeros for the sender.
 
-The same thing ready-made is the script `arping`: `otw arping` as a command, with the options as `--name value`; `Scripts.arping` in the `otw` shell; `import { arping } from 'over-the-wire/scripts'` in a program. `await arping(wire, { target: '192.168.1.1' })` gives the running script, which emits `answer` and ends with `{ target, iface, mac, ms }`, `mac` being `null` when nobody answered; its `result()` is a promise of that, `destroy()` stops it.
+The same thing ready-made is the script `arping`: `otw arping` as a command, with the options as `--name value`; `Scripts.arping` in the `otw` shell; `import { arping } from 'over-the-wire/scripts'` in a program. `arping(wire, { target: '192.168.1.1' })` gives a [run](./scripts.md), which emits `done` with `{ target, iface, mac, ms }`, `mac` being `null` when nobody answered; `stop()` stops it.

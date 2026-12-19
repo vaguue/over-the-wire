@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { inspect } from 'node:util';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -12,7 +14,8 @@ import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
-import { Script, running as runningScripts } from 'over-the-wire/scripts';
+import { run as runScriptModule } from 'over-the-wire/scripts';
+import { active as activeRuns } from '#lib/scripts/runtime';
 
 const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
 
@@ -148,7 +151,7 @@ test('a script run through otw gets wire, the constants, its own arguments and t
     import otw, { icmp as imported } from 'over-the-wire';
     import { discovery } from 'over-the-wire/scripts';
     console.log(JSON.stringify({
-      readyMade: discovery === Scripts.discovery,
+      readyMade: typeof discovery === 'function' && typeof Scripts.discovery === 'function',
       args: process.argv.slice(2),
       iface: wire.iface,
       inherited: otw().iface,
@@ -172,44 +175,51 @@ test('a script run through otw gets wire, the constants, its own arguments and t
   });
 });
 
-test('a script that returns an emitter is a command: what it reports is printed, and its failure is the failure of otw', () => {
+test('a script is a command: every event is printed, done is the summary, and its failure is the failure of otw', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'otw-cli-'));
   const script = path.join(directory, 'count.mjs');
+  const generator = path.join(directory, 'countByYield.mjs');
 
   fs.writeFileSync(script, `
-    import { Script } from 'over-the-wire/scripts';
-
     export const options = { protocols: ['ipv4'] };
 
-    export default async function count(wire, { upTo = 2, fail = false, failAtOnce = false } = {}) {
-      const running = new Script('count');
-
+    export function setup(wire, { failAtOnce = false }) {
       if (failAtOnce) {
-        Promise.reject(new Error('could not even start')).catch((err) => {
-          running.destroy(err);
-        });
-
-        return running;
+        throw new Error('could not even start');
       }
 
-      setImmediate(() => {
-        for (let number = 1; number <= upTo; number++) {
-          running.emit('number', { number });
-        }
+      this.iface = wire.iface;
+    }
 
-        if (fail) {
-          running.destroy(new Error('counted too far'));
-          return;
-        }
+    export default async function count(wire, { upTo = 2, fail = false }) {
+      for (let number = 1; number <= upTo; number++) {
+        this.emit('number', { number });
+      }
 
-        running.end({ counted: upTo, iface: wire.iface });
-      });
+      if (fail) {
+        throw new Error('counted too far');
+      }
 
-      return running;
+      this.emit('done', { counted: upTo, iface: this.iface });
+    }
+
+    export function teardown() {
+      console.log('torn down');
+    }
+  `);
+
+  fs.writeFileSync(generator, `
+    export default async function* count(wire, { upTo = 2 }) {
+      for (let number = 1; number <= upTo; number++) {
+        yield { event: 'number', number };
+      }
+
+      this.emit('done', { counted: upTo });
     }
   `);
 
   const counted = run('-i', 'lo0', script, '--upTo', '3');
+  const yielded = run('-i', 'lo0', generator, '--upTo', '2');
   const failed = run('-i', 'lo0', script, '--fail');
   const failedAtOnce = run('-i', 'lo0', script, '--failAtOnce');
 
@@ -217,17 +227,123 @@ test('a script that returns an emitter is a command: what it reports is printed,
 
   assert.equal(counted.status, 0, counted.stderr);
   assert.deepEqual(counted.stdout.trim().split('\n'), [
+    'torn down',
     'number { number: 1 }',
     'number { number: 2 }',
     'number { number: 3 }',
     "{ counted: 3, iface: 'lo0' }",
   ]);
 
+  assert.equal(yielded.status, 0, yielded.stderr);
+  assert.deepEqual(yielded.stdout.trim().split('\n'), [
+    'number { number: 1 }',
+    'number { number: 2 }',
+    '{ counted: 2 }',
+  ]);
+
   assert.notEqual(failed.status, 0);
+  assert.match(failed.stdout, /number { number: 2 }/);
   assert.match(failed.stderr, /counted too far/);
   assert.notEqual(failedAtOnce.status, 0);
+  assert.match(failedAtOnce.stdout, /torn down/);
   assert.match(failedAtOnce.stderr, /could not even start/);
-  assert.doesNotMatch(failedAtOnce.stderr, /Emitted 'error' event/);
+});
+
+const waitingScript = (log) => {
+  return {
+    setup() {
+      this.waiting = new Promise((resolve) => {
+        this.release = resolve;
+      });
+    },
+    default: async function waiting() {
+      this.emit('started', { at: 1 });
+      await this.waiting;
+      log.push(`stopped: ${this.signal.aborted}`);
+      this.emit('done', { waited: true });
+    },
+    teardown(wire) {
+      log.push(`torn down, wire has ${wire.captures.size} capture`);
+      this.release();
+    },
+  };
+};
+
+test('a run keeps what was emitted before anybody listened, both styles look the same from outside, and stop tears down once', async () => {
+  const wire = { captures: new Set() };
+  const heard = [];
+
+  const streamed = runScriptModule({
+    default: async function numbers() {
+      this.emit('number', { number: 1 });
+      this.emit('done', { counted: 1 });
+    },
+  }, wire);
+
+  const yielded = runScriptModule({
+    default: async function* numbers() {
+      yield { event: 'number', number: 1 };
+      yield { event: 'done', counted: 1 };
+    },
+  }, wire);
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+
+  streamed.on('number', (item) => {
+    heard.push(item);
+  });
+
+  streamed.on('done', (item) => {
+    heard.push(item);
+  });
+
+  await once(streamed, 'end');
+
+  const iterated = [];
+
+  for await (const item of yielded) {
+    iterated.push(item);
+  }
+
+  assert.deepEqual(heard, [{ event: 'number', number: 1 }, { event: 'done', counted: 1 }]);
+  assert.deepEqual(iterated, heard);
+  assert.equal(inspect(streamed), '<Run numbers | ended>');
+
+  const log = [];
+  const stopped = runScriptModule(waitingScript(log), wire);
+
+  assert.ok(activeRuns.has(stopped));
+
+  stopped.on('started', () => {
+    stopped.stop();
+  });
+
+  await once(stopped, 'end');
+  await stopped.stop();
+
+  assert.deepEqual(log, ['torn down, wire has 0 capture', 'stopped: true']);
+  assert.equal(inspect(stopped), '<Run waiting | stopped>');
+  assert.equal(activeRuns.has(stopped), false);
+
+  const failing = runScriptModule({
+    default: async function failing() {
+      this.emit('number', { number: 1 });
+      throw new Error('gave up');
+    },
+  }, wire);
+
+  const beforeTheFailure = [];
+
+  await assert.rejects(async () => {
+    for await (const item of failing) {
+      beforeTheFailure.push(item);
+    }
+  }, /gave up/);
+
+  assert.deepEqual(beforeTheFailure, [{ event: 'number', number: 1 }]);
+  assert.equal(inspect(failing), '<Run failing | failed>');
 });
 
 test('the shell settles what is typed before printing it', async () => {
@@ -274,21 +390,16 @@ test('.reset stops every capture and script the shell has started, and the wire 
     return new PassThrough({ objectMode: true });
   };
 
-  let tornDown = false;
-
   const capture = await session.wire.capture();
-  const waiting = new Script('waiting');
-
-  waiting.onDestroy(() => {
-    tornDown = true;
-  });
+  const tornDown = [];
+  const waiting = runScriptModule(waitingScript(tornDown), session.wire);
 
   await new Promise((resolve) => {
     setImmediate(resolve);
   });
 
   assert.equal(session.wire.captures.size, 1);
-  assert.ok(runningScripts.has(waiting));
+  assert.ok(activeRuns.has(waiting));
 
   const log = console.log;
   const logged = [];
@@ -300,17 +411,16 @@ test('.reset stops every capture and script the shell has started, and the wire 
   input.write('.reset\n');
 
   await new Promise((resolve) => {
-    setImmediate(resolve);
+    setTimeout(resolve, 20);
   });
 
   console.log = log;
 
   assert.deepEqual(logged, ['Stopped 1 capture, 0 sockets, 1 script']);
   assert.equal(capture.destroyed, true);
-  assert.equal(tornDown, true);
-  assert.equal(waiting.destroyed, true);
+  assert.deepEqual(tornDown, ['torn down, wire has 1 capture', 'stopped: true']);
   assert.equal(session.wire.captures.size, 0);
-  assert.equal(runningScripts.has(waiting), false);
+  assert.equal(activeRuns.has(waiting), false);
 
   const again = await session.wire.capture();
 

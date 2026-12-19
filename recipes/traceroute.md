@@ -60,4 +60,4 @@ traceroute(process.argv[2] ?? '8.8.8.8').catch((err) => {
 
 Run it with the same privileges tcpdump needs.
 
-The same thing ready-made is the script `traceroute`: `otw traceroute` as a command, with the options as `--name value`; `Scripts.traceroute` in the `otw` shell; `import { traceroute } from 'over-the-wire/scripts'` in a program. `await traceroute(wire, { target: 'example.com' })` gives the running script, which emits `hop` with `{ hop, address, ms }` and ends with `{ target, hops, reached }`; its `result()` is a promise of that, `destroy()` stops it.
+The same thing ready-made is the script `traceroute`: `otw traceroute` as a command, with the options as `--name value`; `Scripts.traceroute` in the `otw` shell; `import { traceroute } from 'over-the-wire/scripts'` in a program. `traceroute(wire, { target: 'example.com' })` gives a [run](./scripts.md), which emits `hop` with `{ hop, address, ms }` and `done` with `{ target, hops, reached }`; `stop()` stops it.
