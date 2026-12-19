@@ -188,11 +188,11 @@ test('arping tells who has an address, or that nobody answered', async () => {
   assert.equal(found.iface, 'en0');
   assert.equal(typeof found.ms, 'number');
 
-  const { done: nobody } = await heardFrom(arping(wire, { target: '192.168.1.77', timeout: 50 }));
+  const { done: nobody } = await heardFrom(arping(wire, Object.assign(['192.168.1.77'], { timeout: 50 })));
 
   assert.deepEqual(nobody, { target: '192.168.1.77', iface: 'en0', mac: null, ms: null });
 
-  await assert.rejects(heardFrom(arping(wire)), { message: 'arping needs target: otw arping --target 192.168.1.1' });
+  await assert.rejects(heardFrom(arping(wire)), { message: 'arping needs target: otw -f arping 192.168.1.1' });
 
   wire.close();
 });
