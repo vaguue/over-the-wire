@@ -213,8 +213,8 @@ test('through Node.js: a default export gets the wire and the arguments', async 
   await runsScriptsWithADefaultExport(NODE_COMMAND);
 });
 
-test('through Node.js: update points at npm', async () => {
-  const asked = await runCommand(NODE_COMMAND, ['update']);
+test('through Node.js: upgrade points at npm', async () => {
+  const asked = await runCommand(NODE_COMMAND, ['upgrade']);
 
   assert.equal(asked.status, 0, asked.stderr);
   assert.match(asked.stdout, /npm install --global over-the-wire@latest/);
@@ -338,7 +338,7 @@ standaloneTest('standalone: the shell', async () => {
   assert.ok(session.stdout.includes("'settled'"));
 });
 
-standaloneTest('standalone: update replaces the binary with the one of the latest release', async () => {
+standaloneTest('standalone: upgrade replaces the binary with the one of the latest release', async () => {
   await inTemporaryDirectory(async (directory) => {
     const installed = path.join(directory, 'otw');
     const broken = path.join(directory, 'broken');
@@ -350,13 +350,13 @@ standaloneTest('standalone: update replaces the binary with the one of the lates
     const before = fs.statSync(installed).ino;
 
     await servingFiles({ [`/good/${ASSET}`]: STANDALONE, [`/bad/${ASSET}`]: broken }, async (origin) => {
-      const refused = await runCommand([installed], ['update'], { env: { ...process.env, OVER_THE_WIRE_RELEASES: `${origin}/bad` } });
+      const refused = await runCommand([installed], ['upgrade'], { env: { ...process.env, OVER_THE_WIRE_RELEASES: `${origin}/bad` } });
 
       assert.equal(refused.status, 1);
       assert.match(refused.stderr, /does not run on this system, the current binary is kept/);
       assert.equal(fs.statSync(installed).ino, before);
 
-      const updated = await runCommand([installed], ['update'], { env: { ...process.env, OVER_THE_WIRE_RELEASES: `${origin}/good` } });
+      const updated = await runCommand([installed], ['upgrade'], { env: { ...process.env, OVER_THE_WIRE_RELEASES: `${origin}/good` } });
 
       assert.equal(updated.status, 0, updated.stderr);
       assert.match(updated.stdout, /Updating the binary/);
