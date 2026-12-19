@@ -12,7 +12,7 @@ import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
-import { script, running as runningScripts } from 'over-the-wire/scripts';
+import { Script, running as runningScripts } from 'over-the-wire/scripts';
 
 const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
 
@@ -172,6 +172,64 @@ test('a script run through otw gets wire, the constants, its own arguments and t
   });
 });
 
+test('a script that returns an emitter is a command: what it reports is printed, and its failure is the failure of otw', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'otw-cli-'));
+  const script = path.join(directory, 'count.mjs');
+
+  fs.writeFileSync(script, `
+    import { Script } from 'over-the-wire/scripts';
+
+    export const options = { protocols: ['ipv4'] };
+
+    export default function count(wire, { upTo = 2, fail = false, failAtOnce = false } = {}) {
+      const running = new Script('count');
+
+      if (failAtOnce) {
+        Promise.reject(new Error('could not even start')).catch((err) => {
+          running.destroy(err);
+        });
+
+        return running;
+      }
+
+      setImmediate(() => {
+        for (let number = 1; number <= upTo; number++) {
+          running.report('number', { number });
+        }
+
+        if (fail) {
+          running.destroy(new Error('counted too far'));
+          return;
+        }
+
+        running.end({ counted: upTo, iface: wire.iface });
+      });
+
+      return running;
+    }
+  `);
+
+  const counted = run('-i', 'lo0', script, '--upTo', '3');
+  const failed = run('-i', 'lo0', script, '--fail');
+  const failedAtOnce = run('-i', 'lo0', script, '--failAtOnce');
+
+  fs.rmSync(directory, { recursive: true });
+
+  assert.equal(counted.status, 0, counted.stderr);
+  assert.deepEqual(counted.stdout.trim().split('\n'), [
+    'number { number: 1 }',
+    'number { number: 2 }',
+    'number { number: 3 }',
+    "{ counted: 3, iface: 'lo0' }",
+  ]);
+
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /counted too far/);
+  assert.notEqual(failedAtOnce.status, 0);
+  assert.match(failedAtOnce.stderr, /could not even start/);
+  assert.doesNotMatch(failedAtOnce.stderr, /Emitted 'error' event/);
+});
+
 test('the shell settles what is typed before printing it', async () => {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -219,11 +277,11 @@ test('.reset stops every capture and script the shell has started, and the wire 
   let tornDown = false;
 
   const capture = await session.wire.capture();
-  const waiting = script('waiting', {}, async (started) => {
-    started.onDestroy(() => {
-      tornDown = true;
-    });
-  })(session.wire);
+  const waiting = new Script('waiting');
+
+  waiting.onDestroy(() => {
+    tornDown = true;
+  });
 
   await new Promise((resolve) => {
     setImmediate(resolve);

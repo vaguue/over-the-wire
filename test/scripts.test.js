@@ -4,9 +4,10 @@ import { Duplex } from 'node:stream';
 
 import otw, { Packet, Wire, arp, icmp, dns } from '#lib/index';
 import { openSession } from '#lib/cli/session';
+import { runFile } from '#lib/cli/run';
 import { options as pingOptions } from '#lib/scripts/ping';
 import { installExpect } from '#lib/expect';
-import { Script, script, isAvailable, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
+import { Script, catalogue, isAvailable, unsupportedReason, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 
@@ -186,7 +187,7 @@ test('arping tells who has an address, or that nobody answered', async () => {
 
   assert.deepEqual(nobody, { target: '192.168.1.77', iface: 'en0', mac: null, ms: null });
 
-  await assert.rejects(arping(wire).result(), { code: 'EINVAL', message: 'arping needs { target }' });
+  await assert.rejects(arping(wire).result(), { code: 'EINVAL', message: 'arping needs target: arping(wire, { target }), or otw arping --target ...' });
 
   wire.close();
 });
@@ -300,28 +301,26 @@ test('dig asks a resolver and reports every record of the answer', async () => {
   wire.close();
 });
 
-test('a script says what it works over, and a wire that does not speak it is refused', async () => {
+test('a script says what it works over, and otw refuses to run it on a wire that does not speak it', async () => {
   const { wire } = fakeNetwork();
   const bluetooth = otw({ iface: 'hci0', system: { platform: 'linux' } });
 
   assert.deepEqual(pingOptions, { protocols: ['ipv4'] });
-  assert.equal(ping.options, pingOptions);
+  assert.equal(catalogue.ping.default, ping);
+  assert.equal(catalogue.ping.options, pingOptions);
   assert.deepEqual(bluetooth.speaks, ['bluetooth']);
-  assert.equal(isAvailable(ping, wire), true);
-  assert.equal(isAvailable(ping, bluetooth), false);
+  assert.equal(isAvailable(pingOptions, wire), true);
+  assert.equal(isAvailable(pingOptions, bluetooth), false);
+  assert.equal(unsupportedReason('ping', pingOptions, bluetooth), 'ping works over ipv4, this wire speaks bluetooth');
+  assert.equal(unsupportedReason('onlyOnLinux', { supported_os: ['linux'] }, wire), 'onlyOnLinux supports linux, this system is darwin');
+  assert.equal(unsupportedReason('onlyOnLinux', { supported_os: ['linux'] }, bluetooth), null);
 
-  await assert.rejects(ping(bluetooth, { target: FAR_HOST }).result(), {
-    code: 'ENOTSUPPORTED',
+  await assert.rejects(runFile('ping', { iface: 'hci0', scriptArguments: ['--target', FAR_HOST] }), {
+    code: 'EUNSUPPORTEDWIRE',
     message: 'ping works over ipv4, this wire speaks bluetooth',
   });
 
-  const onlyOnLinux = script('onlyOnLinux', { supported_os: ['linux'] }, async (running) => {
-    running.end(true);
-  });
-
-  assert.equal(await onlyOnLinux(bluetooth).result(), true);
-  await assert.rejects(onlyOnLinux(wire).result(), { code: 'ENOTSUPPORTED', message: 'onlyOnLinux supports linux, this system is darwin' });
-
+  Wire.defaults.iface = null;
   wire.close();
 });
 
@@ -331,7 +330,7 @@ test('the shell offers only the scripts its wire can run', () => {
 
   assert.equal(overBluetooth.globals.Scripts.ping, undefined);
   assert.equal(overBluetooth.globals.Scripts.discovery, undefined);
-  assert.equal(typeof overBluetooth.globals.Scripts.script, 'function');
+  assert.equal(overBluetooth.globals.Scripts.Script, Script);
   assert.equal(overEthernet.globals.Scripts.ping, ping);
 
   Wire.defaults.iface = null;

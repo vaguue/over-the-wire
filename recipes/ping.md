@@ -47,4 +47,4 @@ console.log(`${COUNT} packets transmitted, ${received} packets received`);
 capture.destroy();
 ```
 
-The same thing ready-made is the script `ping`: `import { ping } from 'over-the-wire/scripts'`, or `Scripts.ping` in the `otw` shell. `ping(wire, { target: '8.8.8.8', count: 4 })` emits `reply` with `{ sequence, ms, timeToLive, bytes }` or `timeout` with `{ sequence }` and ends with `{ target, transmitted, received }`; `await ping(wire, options).result()` waits for that, `destroy()` stops it.
+The same thing ready-made is the script `ping`: `otw ping` as a command, with the options as `--name value`; `Scripts.ping` in the `otw` shell; `import { ping } from 'over-the-wire/scripts'` in a program. `ping(wire, { target: '8.8.8.8', count: 4 })` emits `reply` with `{ sequence, ms, timeToLive, bytes }` or `timeout` with `{ sequence }` and ends with `{ target, transmitted, received }`; `await ping(wire, options).result()` waits for that, `destroy()` stops it.

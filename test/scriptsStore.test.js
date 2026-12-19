@@ -7,30 +7,40 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { fetchScripts, forgetScripts, fetchedScripts, listedScripts, installedManifest, isOlderThan, sha256Of } from '#lib/cli/scriptsStore';
-import { SCRIPTS_VERSION, readyMade } from 'over-the-wire/scripts';
+import { SCRIPTS_VERSION, catalogue } from 'over-the-wire/scripts';
 
 const RELEASES = 'https://releases.test/scripts';
 const NEWER = SCRIPTS_VERSION + 1;
 
 const GREETING = `
 import { icmp } from 'over-the-wire';
-import { script } from 'over-the-wire/scripts';
+import { Script } from 'over-the-wire/scripts';
 
-const greeting = script('greeting', {}, async (running) => {
-  running.end({ echo: icmp.ECHO_REQUEST });
-});
+export const options = { protocols: ['ipv4', 'ipv6'] };
 
-export { greeting };
+export default function greeting() {
+  const running = new Script('greeting');
+
+  setImmediate(() => {
+    running.end({ echo: icmp.ECHO_REQUEST });
+  });
+
+  return running;
+}
 `;
 
 const PING = `
-import { script } from 'over-the-wire/scripts';
+import { Script } from 'over-the-wire/scripts';
 
-const ping = script('ping', {}, async (running) => {
-  running.end({ fetched: true });
-});
+export default function ping() {
+  const running = new Script('ping');
 
-export { ping };
+  setImmediate(() => {
+    running.end({ fetched: true });
+  });
+
+  return running;
+}
 `;
 
 const releaseOf = ({ version = NEWER, minimumOtw = '2.0.0', files = { 'greeting.js': GREETING, 'ping.js': PING }, tampered = [] } = {}) => {
@@ -90,8 +100,9 @@ test('update fetches a newer set, checks every file and the fetched scripts take
 
   assert.equal(version, NEWER);
   assert.deepEqual(Object.keys(scripts).sort(), ['greeting', 'ping']);
-  assert.deepEqual(await scripts.greeting({}).result(), { echo: 8 });
-  assert.deepEqual(await scripts.ping({}).result(), { fetched: true });
+  assert.deepEqual(scripts.greeting.options, { protocols: ['ipv4', 'ipv6'] });
+  assert.deepEqual(await scripts.greeting.default({}).result(), { echo: 8 });
+  assert.deepEqual(await scripts.ping.default({}).result(), { fetched: true });
 
   const listed = await listedScripts({ directory, otwVersion: '2.1.0' });
 
@@ -164,7 +175,7 @@ test('the release of the scripts has every ready-made script with public imports
   const manifest = JSON.parse(fs.readFileSync(path.join(outputDirectory, 'scripts.json'), 'utf8'));
 
   assert.equal(manifest.version, SCRIPTS_VERSION);
-  assert.deepEqual(Object.keys(manifest.files).map(name => path.basename(name, '.js')).sort(), Object.keys(readyMade).sort());
+  assert.deepEqual(Object.keys(manifest.files).map(name => path.basename(name, '.js')).sort(), Object.keys(catalogue).sort());
 
   for (const [name, sha256] of Object.entries(manifest.files)) {
     const content = fs.readFileSync(path.join(outputDirectory, name));
