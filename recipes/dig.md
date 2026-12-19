@@ -36,4 +36,4 @@ wire.close();
 - `expect()` without a filter waits for the answer to what was sent: a response from the resolver, between the same ports, with the identifier of the query. An ICMP error about the query ends the wait as well, and then there is no DNS layer in the answer.
 - The host has no socket on the source port, so it answers the resolver's reply with an ICMP "port unreachable". That is harmless here.
 
-The same thing ready-made is the script `dig`: `import { dig } from 'over-the-wire/scripts'`, or `Scripts.dig` in the `otw` shell. `dig(wire, { name: 'example.com' })` emits `answer` for every record and ends with `{ name, resolver, rcode, answers, ms }`; `await dig(wire, options).result()` waits for that, `destroy()` stops it.
+The same thing ready-made is the script `dig`: `otw dig` as a command, with the options as `--name value`; `Scripts.dig` in the `otw` shell; `import { dig } from 'over-the-wire/scripts'` in a program. `dig(wire, { name: 'example.com' })` emits `answer` for every record and ends with `{ name, resolver, rcode, answers, ms }`; `await dig(wire, options).result()` waits for that, `destroy()` stops it.

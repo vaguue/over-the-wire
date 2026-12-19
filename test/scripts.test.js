@@ -184,7 +184,7 @@ test('arping tells who has an address, or that nobody answered', async () => {
 
   assert.deepEqual(nobody, { target: '192.168.1.77', iface: 'en0', mac: null, ms: null });
 
-  await assert.rejects(arping(wire).result(), { code: 'EINVAL', message: 'arping needs { target }' });
+  await assert.rejects(arping(wire).result(), { code: 'EINVAL', message: 'arping needs target: arping(wire, { target }), or otw arping --target ...' });
 
   wire.close();
 });
