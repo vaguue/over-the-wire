@@ -428,7 +428,7 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   const wire = otw({ topology: true, system });
   const answers = [];
 
-  const running = discovery(wire, { timeout: 100 });
+  const running = await discovery(wire, { timeout: 100 });
 
   running.on('answer', (record) => {
     answers.push(`${record.type} ${record.name}`);
@@ -468,18 +468,18 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   assert.equal(printer.details.model, 'LaserJet 400');
 
   const apart = topology();
-  await discovery(otw({ system }), { topology: apart, timeout: 100 }).result();
+  await (await discovery(otw({ system }), { topology: apart, timeout: 100 })).result();
 
   assert.equal(deviceAt(apart.picture(), PRINTER.mac).kind, 'printer');
 
-  const ownPicture = await discovery(otw({ system }), { timeout: 100 }).result();
+  const ownPicture = await (await discovery(otw({ system }), { timeout: 100 })).result();
 
   assert.equal(deviceAt(ownPicture.topology.picture(), PRINTER.mac).kind, 'printer');
 });
 
 test('a script that is destroyed lets go of what it holds, and a failure reaches whoever listens or waits', async () => {
   const { devices, system } = networkWithAPrinter();
-  const stopped = discovery(otw({ system }), { timeout: 60000 });
+  const stopped = await discovery(otw({ system }), { timeout: 60000 });
   const closed = new Promise((resolve) => {
     stopped.once('close', resolve);
   });
@@ -499,10 +499,14 @@ test('a script that is destroyed lets go of what it holds, and a failure reaches
     },
   };
 
-  await assert.rejects(discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 }).result(), { code: 'ENODEV' });
+  const failing = await discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 });
+
+  await assert.rejects(failing.result(), { code: 'ENODEV' });
 
   const heard = await new Promise((resolve) => {
-    discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 }).once('error', resolve);
+    discovery(otw({ system: { ...system, ...withoutInterface } }), { timeout: 100 }).then((running) => {
+      running.once('error', resolve);
+    });
   });
 
   assert.equal(heard.code, 'ENODEV');

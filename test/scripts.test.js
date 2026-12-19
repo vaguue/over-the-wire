@@ -171,7 +171,7 @@ const collected = (running, event) => {
 
 test('arping tells who has an address, or that nobody answered', async () => {
   const { wire } = fakeNetwork();
-  const running = arping(wire, { target: NEIGHBOUR.address, timeout: 100 });
+  const running = await arping(wire, { target: NEIGHBOUR.address, timeout: 100 });
   const answers = collected(running, 'answer');
 
   assert.ok(running instanceof Script);
@@ -183,18 +183,18 @@ test('arping tells who has an address, or that nobody answered', async () => {
   assert.equal(typeof found.ms, 'number');
   assert.deepEqual(answers, [found]);
 
-  const nobody = await arping(wire, { target: '192.168.1.77', timeout: 50 }).result();
+  const nobody = await (await arping(wire, { target: '192.168.1.77', timeout: 50 })).result();
 
   assert.deepEqual(nobody, { target: '192.168.1.77', iface: 'en0', mac: null, ms: null });
 
-  await assert.rejects(arping(wire).result(), { code: 'EINVAL', message: 'arping needs target: arping(wire, { target }), or otw arping --target ...' });
+  await assert.rejects((await arping(wire)).result(), { code: 'EINVAL', message: 'arping needs target: arping(wire, { target }), or otw arping --target ...' });
 
   wire.close();
 });
 
 test('arpScan asks a whole network and reports every host as it answers', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = arpScan(wire, { network: '192.168.1.0/26', timeout: 50 });
+  const running = await arpScan(wire, { network: '192.168.1.0/26', timeout: 50 });
   const hosts = collected(running, 'host');
 
   const { hosts: found } = await running.result();
@@ -209,14 +209,14 @@ test('arpScan asks a whole network and reports every host as it answers', async 
 
 test('ping reports every reply and how many came back', async () => {
   const { wire } = fakeNetwork();
-  const running = ping(wire, { target: FAR_HOST, count: 3, interval: 0, timeout: 100 });
+  const running = await ping(wire, { target: FAR_HOST, count: 3, interval: 0, timeout: 100 });
   const replies = collected(running, 'reply');
 
   assert.deepEqual(await running.result(), { target: FAR_HOST, transmitted: 3, received: 3 });
   assert.deepEqual(replies.map(({ sequence }) => sequence), [1, 2, 3]);
   assert.equal(replies[0].bytes, 16);
 
-  const silent = ping(wire, { target: '192.168.1.50', count: 2, interval: 0, timeout: 30 });
+  const silent = await ping(wire, { target: '192.168.1.50', count: 2, interval: 0, timeout: 30 });
   const timeouts = collected(silent, 'timeout');
 
   assert.deepEqual(await silent.result(), { target: '192.168.1.50', transmitted: 2, received: 0 });
@@ -227,7 +227,7 @@ test('ping reports every reply and how many came back', async () => {
 
 test('ping stops when it is destroyed', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = ping(wire, { target: FAR_HOST, count: 100, interval: 60000, timeout: 100 });
+  const running = await ping(wire, { target: FAR_HOST, count: 100, interval: 60000, timeout: 100 });
 
   await new Promise((resolve) => {
     running.once('reply', () => {
@@ -248,7 +248,7 @@ test('ping stops when it is destroyed', async () => {
 
 test('traceroute reports every hop until the target answers', async () => {
   const { wire } = fakeNetwork();
-  const running = traceroute(wire, { target: FAR_HOST, timeout: 100 });
+  const running = await traceroute(wire, { target: FAR_HOST, timeout: 100 });
   const hops = collected(running, 'hop');
 
   const { target, hops: travelled, reached } = await running.result();
@@ -258,7 +258,7 @@ test('traceroute reports every hop until the target answers', async () => {
   assert.deepEqual(travelled, hops);
   assert.deepEqual(travelled.map(({ hop, address }) => `${hop} ${address}`), ['1 192.168.1.1', '2 10.20.0.1', `3 ${FAR_HOST}`]);
 
-  const short = await traceroute(wire, { target: FAR_HOST, maxHops: 2, timeout: 100 }).result();
+  const short = await (await traceroute(wire, { target: FAR_HOST, maxHops: 2, timeout: 100 })).result();
 
   assert.equal(short.reached, false);
   assert.equal(short.hops.length, 2);
@@ -268,7 +268,7 @@ test('traceroute reports every hop until the target answers', async () => {
 
 test('synScan tells open, closed and filtered ports apart', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = synScan(wire, { target: NEIGHBOUR.address, ports: [OPEN_PORT, CLOSED_PORT, SILENT_PORT], timeout: 30 });
+  const running = await synScan(wire, { target: NEIGHBOUR.address, ports: [OPEN_PORT, CLOSED_PORT, SILENT_PORT], timeout: 30 });
   const ports = collected(running, 'port');
 
   const { ports: found } = await running.result();
@@ -287,7 +287,7 @@ test('synScan tells open, closed and filtered ports apart', async () => {
 
 test('dig asks a resolver and reports every record of the answer', async () => {
   const { wire, devices } = fakeNetwork();
-  const running = dig(wire, { name: 'example.com', resolver: '1.1.1.1', timeout: 100 });
+  const running = await dig(wire, { name: 'example.com', resolver: '1.1.1.1', timeout: 100 });
   const records = collected(running, 'answer');
 
   const { rcode, answers, ms } = await running.result();

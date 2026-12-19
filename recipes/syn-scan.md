@@ -61,4 +61,4 @@ A port is reported as filtered only after two unanswered probes: the first packe
 
 The host's own TCP stack does not know about the connection attempt, so it resets an open port's SYN+ACK by itself. No connection is left half-open.
 
-The same thing ready-made is the script `synScan`: `otw synScan` as a command, with the options as `--name value`; `Scripts.synScan` in the `otw` shell; `import { synScan } from 'over-the-wire/scripts'` in a program. `synScan(wire, { target: '192.168.1.1', ports: [22, 80, 443] })` emits `port` with `{ port, state }` and ends with `{ target, ports }`; `await synScan(wire, options).result()` waits for that, `destroy()` stops it.
+The same thing ready-made is the script `synScan`: `otw synScan` as a command, with the options as `--name value`; `Scripts.synScan` in the `otw` shell; `import { synScan } from 'over-the-wire/scripts'` in a program. `await synScan(wire, { target: '192.168.1.1', ports: [22, 80, 443] })` gives the running script, which emits `port` with `{ port, state }` and ends with `{ target, ports }`; its `result()` is a promise of that, `destroy()` stops it.

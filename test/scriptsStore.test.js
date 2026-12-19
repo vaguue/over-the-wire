@@ -18,7 +18,7 @@ import { Script } from 'over-the-wire/scripts';
 
 export const options = { protocols: ['ipv4', 'ipv6'] };
 
-export default function greeting() {
+export default async function greeting() {
   const running = new Script('greeting');
 
   setImmediate(() => {
@@ -32,7 +32,7 @@ export default function greeting() {
 const PING = `
 import { Script } from 'over-the-wire/scripts';
 
-export default function ping() {
+export default async function ping() {
   const running = new Script('ping');
 
   setImmediate(() => {
@@ -101,8 +101,8 @@ test('update fetches a newer set, checks every file and the fetched scripts take
   assert.equal(version, NEWER);
   assert.deepEqual(Object.keys(scripts).sort(), ['greeting', 'ping']);
   assert.deepEqual(scripts.greeting.options, { protocols: ['ipv4', 'ipv6'] });
-  assert.deepEqual(await scripts.greeting.default({}).result(), { echo: 8 });
-  assert.deepEqual(await scripts.ping.default({}).result(), { fetched: true });
+  assert.deepEqual(await (await scripts.greeting.default({})).result(), { echo: 8 });
+  assert.deepEqual(await (await scripts.ping.default({})).result(), { fetched: true });
 
   const listed = await listedScripts({ directory, otwVersion: '2.1.0' });
 
