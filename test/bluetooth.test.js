@@ -388,7 +388,7 @@ test('the recipe lists the advertisers of a capture file', async () => {
     writer.end();
     await written;
 
-    const listing = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, 'bin', 'otw.js'), script, capture], { encoding: 'utf8', timeout: 20000 });
+    const listing = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, 'bin', 'otw.js'), '-f', script, capture], { encoding: 'utf8', timeout: 20000 });
 
     assert.equal(listing.status, 0, listing.stderr);
     assert.deepEqual(listing.stdout.trim().split('\n'), [
