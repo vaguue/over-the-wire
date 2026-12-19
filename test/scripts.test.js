@@ -10,6 +10,8 @@ import otw, { Packet, arp, icmp, dns } from '#lib/index';
 import { installExpect } from '#lib/expect';
 import { run, Run, arping, arpScan, ping, traceroute, synScan, dig } from 'over-the-wire/scripts';
 import { active as activeRuns } from '#lib/scripts/runtime';
+import { usageOf } from '#lib/scripts/arguments';
+import { catalogue } from '#lib/scripts/catalogue';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 
@@ -192,7 +194,9 @@ test('arping tells who has an address, or that nobody answered', async () => {
 
   assert.deepEqual(nobody, { target: '192.168.1.77', iface: 'en0', mac: null, ms: null });
 
-  await assert.rejects(heardFrom(arping(wire)), { message: 'arping needs target' });
+  await assert.rejects(heardFrom(arping(wire)), { code: 'EARGUMENT', message: 'arping needs target', usage: '<target> [--timeout 1000]' });
+  assert.equal(usageOf(catalogue.synScan), '<target> [--ports 22,80,443] [--attempts 2] [--timeout 1000]');
+  assert.equal(usageOf(catalogue.arpScan), '[--network ...] [--timeout 1000] [--concurrency 64]'.replace('64', String(catalogue.arpScan.options.args.concurrency.default)));
 
   wire.close();
 });
