@@ -194,7 +194,7 @@ test('a script that returns an emitter is a command: what it reports is printed,
 
       setImmediate(() => {
         for (let number = 1; number <= upTo; number++) {
-          running.report('number', { number });
+          running.emit('number', { number });
         }
 
         if (fail) {
