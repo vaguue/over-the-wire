@@ -53,6 +53,17 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.ps1 | iex
 ```
 
+## Network interfaces
+
+`otw ifconfig` prints a JSON array of local interfaces. `otw ifconfig en0` prints just the object for `en0`.
+
+```js
+import { ifconfig } from 'over-the-wire';
+
+const interfaces = ifconfig();
+const en0 = ifconfig('en0'); // undefined if absent
+```
+
 ## Recipes
 Familiar tools rewritten as short scripts, and a few everyday tasks. They live in [`recipes/`](./recipes) and are the first chapter of the [documentation](https://vaguue.github.io/over-the-wire/):
 

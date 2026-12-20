@@ -9,7 +9,7 @@ import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { Wire, protocols } from '#lib/index';
+import { Wire, ifconfig, protocols } from 'over-the-wire';
 import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { startRepl } from '#lib/cli/repl';
@@ -140,6 +140,42 @@ test('otw docs and otw --version work as a command', () => {
   assert.equal(run('--version').stdout.trim(), packageVersion());
   assert.equal(run('docs', 'nope').status, 1);
   assert.equal(run('--nope').status, 1);
+});
+
+test('ifconfig lists interfaces and selects one by name in the package and CLI', () => {
+  const interfaces = ifconfig();
+  const loopback = interfaces.find(iface => iface.internal);
+
+  assert.ok(loopback);
+  assert.ok(interfaces.every(iface => Array.isArray(iface.addresses)));
+  assert.equal(typeof loopback.up, 'boolean');
+  assert.equal(typeof loopback.running, 'boolean');
+  assert.ok(loopback.mtu === null || loopback.mtu > 0);
+  assert.ok(loopback.addresses.some(({ address }) => address === '127.0.0.1' || address === '::1'));
+  assert.deepEqual(ifconfig(loopback.name), loopback);
+
+  const all = run('ifconfig');
+  assert.equal(all.status, 0, all.stderr);
+  assert.deepEqual(JSON.parse(all.stdout).find(iface => iface.name === loopback.name), loopback);
+
+  const one = run('ifconfig', loopback.name);
+  assert.equal(one.status, 0, one.stderr);
+  assert.deepEqual(JSON.parse(one.stdout), loopback);
+});
+
+test('ifconfig reports an unknown interface without writing to stdout', () => {
+  const name = 'otw-no-such-interface';
+  assert.equal(ifconfig(name), undefined);
+
+  const missing = run('ifconfig', name);
+  assert.equal(missing.status, 1);
+  assert.equal(missing.stdout, '');
+  assert.match(missing.stderr, /Unknown interface: otw-no-such-interface/);
+});
+
+test('ifconfig accepts only an optional interface name', async () => {
+  await assert.rejects(main(['ifconfig', '-a']), { code: 'EUSAGE' });
+  await assert.rejects(main(['ifconfig', 'en0', 'en1']), { code: 'EUSAGE' });
 });
 
 test('otw ports lists the listeners of this machine', () => {
