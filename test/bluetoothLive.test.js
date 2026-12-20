@@ -47,7 +47,7 @@ const runRecipe = (name, recipeArguments, { stopAfterLines = Infinity, timeout =
   fs.writeFileSync(script, recipeCode(name));
 
   return new Promise((resolve) => {
-    const running = spawn(process.execPath, [path.join(PACKAGE_ROOT, 'bin', 'otw.js'), script, ...recipeArguments]);
+    const running = spawn(process.execPath, [path.join(PACKAGE_ROOT, 'bin', 'otw.js'), '-f', script, ...recipeArguments]);
     let stdout = '';
     let stderr = '';
 

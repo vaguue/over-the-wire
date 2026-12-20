@@ -4,9 +4,10 @@ import nodeModule from 'node:module';
 import { spawnSync } from 'node:child_process';
 
 import * as packageExports from '#lib/index';
+import * as scriptExports from '#lib/scripts/index';
 
 const PACKAGE_NAME = 'over-the-wire';
-const PACKAGE_URL = 'over-the-wire:package';
+const SCRIPTS_NAME = 'over-the-wire/scripts';
 const PACKAGE_SLOT = Symbol.for(PACKAGE_NAME);
 const DEFAULT_RELEASES = 'https://github.com/vaguue/over-the-wire/releases/latest/download';
 const EXECUTABLE = 0o755;
@@ -26,14 +27,28 @@ const packageVersion = () => {
   return OVER_THE_WIRE_VERSION;
 };
 
-const packageSource = () => {
-  const names = Object.keys(packageExports).filter(name => name !== 'default');
+const exposedModules = {
+  [PACKAGE_NAME]: packageExports,
+  [SCRIPTS_NAME]: scriptExports,
+};
 
-  return [
-    `const loaded = globalThis[Symbol.for(${JSON.stringify(PACKAGE_NAME)})];`,
-    'export default loaded.default;',
+const urlOf = (specifier) => {
+  return `${specifier}:exposed`;
+};
+
+const moduleSource = (specifier) => {
+  const exported = exposedModules[specifier];
+  const names = Object.keys(exported).filter(name => name !== 'default');
+  const source = [
+    `const loaded = globalThis[Symbol.for(${JSON.stringify(PACKAGE_NAME)})][${JSON.stringify(specifier)}];`,
     `export const { ${names.join(', ')} } = loaded;`,
-  ].join('\n');
+  ];
+
+  if (Object.hasOwn(exported, 'default')) {
+    source.push('export default loaded.default;');
+  }
+
+  return source.join('\n');
 };
 
 const exposePackage = () => {
@@ -41,20 +56,22 @@ const exposePackage = () => {
     return true;
   }
 
-  const source = packageSource();
-  globalThis[PACKAGE_SLOT] = packageExports;
+  const specifiers = Object.keys(exposedModules);
+  const sources = new Map(specifiers.map(specifier => [urlOf(specifier), moduleSource(specifier)]));
+
+  globalThis[PACKAGE_SLOT] = exposedModules;
 
   nodeModule.registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (specifier === PACKAGE_NAME) {
-        return { url: PACKAGE_URL, format: 'module', shortCircuit: true };
+      if (Object.hasOwn(exposedModules, specifier)) {
+        return { url: urlOf(specifier), format: 'module', shortCircuit: true };
       }
 
       return nextResolve(specifier, context);
     },
     load(url, context, nextLoad) {
-      if (url === PACKAGE_URL) {
-        return { format: 'module', source, shortCircuit: true };
+      if (sources.has(url)) {
+        return { format: 'module', source: sources.get(url), shortCircuit: true };
       }
 
       return nextLoad(url, context);

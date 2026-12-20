@@ -119,12 +119,12 @@ const runsScriptsWithADefaultExport = async (command) => {
     fs.writeFileSync(script, K6_STYLE_SCRIPT);
     fs.writeFileSync(elsewhereOnly, 'export const options = { supported_os: ["plan9"] };\nexport default function () { console.log("ran"); }\n');
 
-    const ran = await runCommand(command, ['-i', 'lo0', script, '--', '8.8.8.8', '-timeout', '1000', '--verbose']);
+    const ran = await runCommand(command, ['-i', 'lo0', '-f', script, '--', '8.8.8.8', '-timeout', '1000', '--verbose']);
 
     assert.equal(ran.status, 0, ran.stderr);
     assert.deepEqual(JSON.parse(ran.stdout), EXPECTED_FROM_K6_STYLE_SCRIPT);
 
-    const refused = await runCommand(command, [elsewhereOnly]);
+    const refused = await runCommand(command, ['-f', elsewhereOnly]);
 
     assert.equal(refused.status, 1);
     assert.equal(refused.stdout, '');
@@ -144,7 +144,7 @@ const runsScriptsWithADefaultExport = async (command) => {
       '}',
     ].join('\n'));
 
-    const ranTheDefault = await runCommand(command, ['-i', 'lo0', severalFunctions, '--', '8.8.8.8']);
+    const ranTheDefault = await runCommand(command, ['-i', 'lo0', '-f', severalFunctions, '--', '8.8.8.8']);
 
     assert.equal(ranTheDefault.status, 0, ranTheDefault.stderr);
     assert.equal(ranTheDefault.stdout.trim(), 'default ran for 8.8.8.8 on lo0');
@@ -159,7 +159,7 @@ const runsScriptsWithADefaultExport = async (command) => {
       'console.log(`plain script, wire is ${typeof wire}`);',
     ].join('\n'));
 
-    const ranAsPlainScript = await runCommand(command, ['-i', 'lo0', nothingExported, '--', '8.8.8.8']);
+    const ranAsPlainScript = await runCommand(command, ['-i', 'lo0', '-f', nothingExported, '--', '8.8.8.8']);
 
     assert.equal(ranAsPlainScript.status, 0, ranAsPlainScript.stderr);
     assert.equal(ranAsPlainScript.stdout.trim(), 'plain script, wire is object');
@@ -168,7 +168,7 @@ const runsScriptsWithADefaultExport = async (command) => {
 
     fs.writeFileSync(notAFunction, 'export default { target: "8.8.8.8" };\n');
 
-    const refusedDefault = await runCommand(command, [notAFunction]);
+    const refusedDefault = await runCommand(command, ['-f', notAFunction]);
 
     assert.equal(refusedDefault.status, 1);
     assert.match(refusedDefault.stderr, /^otw: settings\.mjs exports object by default: a script exports the function to run/);

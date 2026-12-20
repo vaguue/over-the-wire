@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { inspect } from 'node:util';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -8,10 +10,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { Wire, protocols } from '#lib/index';
-import { main, packageVersion } from '#lib/cli/main';
+import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
+import { run as runScriptModule } from 'over-the-wire/scripts';
+import { active as activeRuns } from '#lib/scripts/runtime';
 
 const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
 
@@ -36,33 +40,44 @@ const recordingHandlers = () => {
     printPorts: () => {
       calls.push(['ports']);
     },
+    drawTopology: (request) => {
+      calls.push(['topology', request]);
+    },
     changeMac: (request) => {
       calls.push(['mac', request]);
     },
   };
 };
 
-test('arguments before the first positional belong to otw, the rest to the script', async () => {
+test('arguments before the first positional belong to otw, the rest to the script given with -f', async () => {
   const handlers = recordingHandlers();
 
-  await main(['-i', 'en0', 'script.js', '8.8.8.8', '-i', 'x', '--help', '--count=4'], handlers);
+  await main(['-i', 'en0', '-f', 'script.js', '8.8.8.8', '-i', 'x', '--help', '--count=4'], handlers);
+  await main(['--script', 'ping', '--', '--target', '8.8.8.8'], handlers);
+  await main(['-s', 'ping', '8.8.8.8'], handlers);
   await main(['--iface=eth0'], handlers);
   await main([], handlers);
   await main(['docs', 'icmp'], handlers);
   await main(['docs'], handlers);
   await main(['ports'], handlers);
   await main(['-i', 'hci0', 'docs', 'socket'], handlers);
+  await main(['topology', 'capture.pcapng'], handlers);
 
   assert.deepEqual(handlers.calls, [
-    ['script', { iface: 'en0', file: 'script.js', scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
+    ['script', { iface: 'en0', file: 'script.js', readyMade: false, scriptArguments: ['8.8.8.8', '-i', 'x', '--help', '--count=4'] }],
+    ['script', { iface: null, file: 'ping', readyMade: true, scriptArguments: ['--target', '8.8.8.8'] }],
+    ['script', { iface: null, file: 'ping', readyMade: true, scriptArguments: ['8.8.8.8'] }],
     ['shell', { iface: 'eth0' }],
     ['shell', { iface: null }],
     ['docs', { protocol: 'icmp', iface: null }],
     ['docs', { protocol: undefined, iface: null }],
     ['ports'],
     ['docs', { protocol: 'socket', iface: 'hci0' }],
+    ['topology', { file: 'capture.pcapng' }],
   ]);
 
+  await assert.rejects(main(['script.js'], handlers), { code: 'EUSAGE', message: 'Unknown command: script.js' });
+  await assert.rejects(main(['-f', 'script.js', '-s', 'ping'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['--nope'], handlers), { code: 'EUSAGE' });
   await assert.rejects(main(['-i'], handlers), { code: 'EUSAGE' });
 });
@@ -140,7 +155,9 @@ test('a script run through otw gets wire, the constants, its own arguments and t
 
   fs.writeFileSync(script, `
     import otw, { icmp as imported } from 'over-the-wire';
+    import { discovery } from 'over-the-wire/scripts';
     console.log(JSON.stringify({
+      readyMade: typeof discovery === 'function' && typeof Scripts.discovery === 'function',
       args: process.argv.slice(2),
       iface: wire.iface,
       inherited: otw().iface,
@@ -149,18 +166,221 @@ test('a script run through otw gets wire, the constants, its own arguments and t
     }));
   `);
 
-  const result = run('-i', 'lo0', script, 'first', '--second');
+  const result = run('-i', 'lo0', '-f', script, 'first', '--second');
 
   fs.rmSync(directory, { recursive: true });
 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
+    readyMade: true,
     args: ['first', '--second'],
     iface: 'lo0',
     inherited: 'lo0',
     sameNamespace: true,
     built: 36,
   });
+});
+
+test('-f takes only files and -s only ready-made scripts', () => {
+  const noFile = run('-f', 'discovery');
+  const noScript = run('-s', 'nothingLikeThis');
+
+  assert.equal(noFile.status, 1);
+  assert.equal(noFile.stderr.trim(), 'otw: No such file: discovery');
+  assert.equal(noScript.status, 1);
+  assert.equal(noScript.stderr.trim(), 'otw: No such script: nothingLikeThis');
+});
+
+test('a script is a command: every event is printed, done is the summary, and its failure is the failure of otw', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'otw-cli-'));
+  const script = path.join(directory, 'count.mjs');
+  const generator = path.join(directory, 'countByYield.mjs');
+
+  fs.writeFileSync(script, `
+    export const options = {
+      protocols: ['ipv4'],
+      args: {
+        upTo: { default: 2 },
+        fail: { default: false },
+        failAtOnce: { default: false },
+      },
+    };
+
+    export function setup(wire, { failAtOnce }) {
+      if (failAtOnce) {
+        throw new Error('could not even start');
+      }
+
+      this.iface = wire.iface;
+    }
+
+    export default async function count(wire, { upTo, fail }) {
+      for (let number = 1; number <= upTo; number++) {
+        this.emit('number', { number });
+      }
+
+      if (fail) {
+        throw new Error('counted too far');
+      }
+
+      this.emit('done', { counted: upTo, iface: this.iface });
+    }
+
+    export function teardown() {
+      console.log('torn down');
+    }
+  `);
+
+  fs.writeFileSync(generator, `
+    export const options = {
+      args: {
+        from: { required: true },
+        upTo: { required: true },
+        step: { default: 1 },
+        label: {},
+      },
+    };
+
+    export default async function* count(wire, { from, upTo, step }) {
+      for (let number = from; number <= upTo; number += step) {
+        yield { event: 'number', number };
+      }
+
+      this.emit('done', { counted: upTo });
+    }
+  `);
+
+  const counted = run('-i', 'lo0', '-f', script, '--', '--upTo', '3');
+  const yielded = run('-i', 'lo0', '-f', generator, '1', '--upTo', '2');
+  const lacking = run('-i', 'lo0', '-f', generator, '1');
+  const failed = run('-i', 'lo0', '-f', script, '--', '--fail');
+  const failedAtOnce = run('-i', 'lo0', '-f', script, '--', '--failAtOnce');
+
+  fs.rmSync(directory, { recursive: true });
+
+  assert.equal(counted.status, 0, counted.stderr);
+  assert.deepEqual(counted.stdout.trim().split('\n'), [
+    'torn down',
+    'number { number: 1 }',
+    'number { number: 2 }',
+    'number { number: 3 }',
+    "{ counted: 3, iface: 'lo0' }",
+  ]);
+
+  assert.equal(yielded.status, 0, yielded.stderr);
+  assert.deepEqual(yielded.stdout.trim().split('\n'), [
+    'number { number: 1 }',
+    'number { number: 2 }',
+    '{ counted: 2 }',
+  ]);
+
+  assert.equal(lacking.status, 1);
+  assert.equal(lacking.stdout, '');
+  assert.equal(lacking.stderr.trim(), `Usage: otw -f ${generator} <from> <upTo> [--step 1] [--label ...]`);
+
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stdout, /number { number: 2 }/);
+  assert.match(failed.stderr, /counted too far/);
+  assert.notEqual(failedAtOnce.status, 0);
+  assert.match(failedAtOnce.stdout, /torn down/);
+  assert.match(failedAtOnce.stderr, /could not even start/);
+});
+
+const waitingScript = (log) => {
+  return {
+    setup() {
+      this.waiting = new Promise((resolve) => {
+        this.release = resolve;
+      });
+    },
+    default: async function waiting() {
+      this.emit('started', { at: 1 });
+      await this.waiting;
+      log.push(`stopped: ${this.signal.aborted}`);
+      this.emit('done', { waited: true });
+    },
+    teardown(wire) {
+      log.push(`torn down, wire has ${wire.captures.size} capture`);
+      this.release();
+    },
+  };
+};
+
+test('a run keeps what was emitted before anybody listened, both styles look the same from outside, and stop tears down once', async () => {
+  const wire = { captures: new Set() };
+  const heard = [];
+
+  const streamed = runScriptModule({
+    default: async function numbers() {
+      this.emit('number', { number: 1 });
+      this.emit('done', { counted: 1 });
+    },
+  }, wire);
+
+  const yielded = runScriptModule({
+    default: async function* numbers() {
+      yield { event: 'number', number: 1 };
+      yield { event: 'done', counted: 1 };
+    },
+  }, wire);
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+
+  streamed.on('number', (item) => {
+    heard.push(item);
+  });
+
+  streamed.on('done', (item) => {
+    heard.push(item);
+  });
+
+  await once(streamed, 'end');
+
+  const iterated = [];
+
+  for await (const item of yielded) {
+    iterated.push(item);
+  }
+
+  assert.deepEqual(heard, [{ event: 'number', number: 1 }, { event: 'done', counted: 1 }]);
+  assert.deepEqual(iterated, heard);
+  assert.equal(inspect(streamed), '<Run numbers | ended>');
+
+  const log = [];
+  const stopped = runScriptModule(waitingScript(log), wire);
+
+  assert.ok(activeRuns.has(stopped));
+
+  stopped.on('started', () => {
+    stopped.stop();
+  });
+
+  await once(stopped, 'end');
+  await stopped.stop();
+
+  assert.deepEqual(log, ['torn down, wire has 0 capture', 'stopped: true']);
+  assert.equal(inspect(stopped), '<Run waiting | stopped>');
+  assert.equal(activeRuns.has(stopped), false);
+
+  const failing = runScriptModule({
+    default: async function failing() {
+      this.emit('number', { number: 1 });
+      throw new Error('gave up');
+    },
+  }, wire);
+
+  const beforeTheFailure = [];
+
+  await assert.rejects(async () => {
+    for await (const item of failing) {
+      beforeTheFailure.push(item);
+    }
+  }, /gave up/);
+
+  assert.deepEqual(beforeTheFailure, [{ event: 'number', number: 1 }]);
+  assert.equal(inspect(failing), '<Run failing | failed>');
 });
 
 test('the shell settles what is typed before printing it', async () => {
@@ -196,8 +416,143 @@ test('the shell settles what is typed before printing it', async () => {
   }
 });
 
+test('.reset stops every capture and script the shell has started, and the wire can be used again', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const { session, finished } = startRepl({ iface: 'lo0', version: '0.0.0', input, output });
+
+  output.resume();
+
+  session.wire.system.openDevice = () => {
+    return new PassThrough({ objectMode: true });
+  };
+
+  const capture = await session.wire.capture();
+  const tornDown = [];
+  const waiting = runScriptModule(waitingScript(tornDown), session.wire);
+
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
+  assert.equal(session.wire.captures.size, 1);
+  assert.ok(activeRuns.has(waiting));
+
+  const log = console.log;
+  const logged = [];
+
+  console.log = (line) => {
+    logged.push(line);
+  };
+
+  input.write('.reset\n');
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+
+  console.log = log;
+
+  assert.deepEqual(logged, ['Stopped 1 capture, 0 sockets, 1 script']);
+  assert.equal(capture.destroyed, true);
+  assert.deepEqual(tornDown, ['torn down, wire has 1 capture', 'stopped: true']);
+  assert.equal(session.wire.captures.size, 0);
+  assert.equal(activeRuns.has(waiting), false);
+
+  const again = await session.wire.capture();
+
+  assert.equal(again.destroyed, false);
+
+  input.write('.exit\n');
+  await finished;
+
+  assert.equal(again.destroyed, true);
+
+  Wire.defaults.iface = null;
+
+  for (const name of ['wire', 'otw', 'docs', 'ports', 'glob', 'pcap', 'icmp', 'dns', 'tcp', 'udp', 'Scripts']) {
+    delete globalThis[name];
+  }
+});
+
 test('the banner carries the version, and the interface when one is bound', () => {
   assert.ok(banner({ version: '1.2.3', iface: null }).includes('over-the-wire 1.2.3'));
   assert.ok(banner({ version: '1.2.3', iface: 'en0' }).includes('on en0'));
   assert.ok(!banner({ version: '1.2.3', iface: null }).includes('on '));
+});
+
+test('otw topology draws a capture file, and says what it needs without one', async () => {
+  const output = new PassThrough();
+  const written = [];
+
+  output.columns = 100;
+  output.on('data', (chunk) => {
+    written.push(chunk.toString());
+  });
+
+  await drawTopology({ file: 'misc/traceroute/traceroute.pcapng', output });
+
+  assert.ok(written.join('').startsWith('Network\n'));
+  assert.ok(written.join('').includes('192.168.1.1  router  70:0b:01:41:6b:45'));
+
+  await assert.rejects(main(['topology']), { code: 'EUSAGE', message: /needs a capture file/ });
+});
+
+test('what is logged while a line is being typed goes above it, and the line comes back', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const printed = [];
+  const log = console.log;
+
+  input.isTTY = true;
+  input.setRawMode = () => {};
+  output.isTTY = true;
+  output.columns = 80;
+  output.rows = 24;
+
+  output.on('data', (chunk) => {
+    printed.push(chunk.toString());
+  });
+
+  console.log = (...values) => {
+    output.write(`${values.join(' ')}\n`);
+  };
+
+  const pause = () => new Promise(resolve => setTimeout(resolve, 30));
+  const { server, session, finished } = startRepl({ iface: 'lo0', version: '0.0.0', input, output, prompt: 'otw> ' });
+
+  try {
+    await pause();
+    printed.length = 0;
+
+    input.write('wire.ifa');
+    await pause();
+    console.log('a packet arrived');
+    await pause();
+
+    const whileTyping = printed.join('');
+
+    assert.match(whileTyping, /^wire\.ifa[\s\S]*\x1b\[1G\x1b\[0Ja packet arrived\n\x1b\[1G\x1b\[0Jotw> wire\.ifa/);
+    assert.equal(server.line, 'wire.ifa');
+
+    printed.length = 0;
+    input.write('ce; console.log("from the line itself"); 5\n');
+    await pause();
+
+    const whileRunning = printed.join('');
+
+    assert.ok(whileRunning.includes('from the line itself\n'));
+    assert.equal(whileRunning.split('otw> ').length, 2);
+    assert.equal(session.wire.topology.packets, 0);
+  }
+  finally {
+    input.write('.exit\n');
+    await finished;
+    console.log = log;
+    Wire.defaults.iface = null;
+
+    for (const name of ['wire', 'otw', 'docs', 'ports', 'glob', 'pcap', 'icmp', 'dns', 'tcp', 'udp']) {
+      delete globalThis[name];
+    }
+  }
 });
