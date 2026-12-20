@@ -53,9 +53,11 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/vaguue/over-the-wire/main/install.ps1 | iex
 ```
 
-## Network interfaces
+## Network interfaces and ports
 
-`otw ifconfig` prints a JSON array of local interfaces. `otw ifconfig en0` prints just the object for `en0`.
+`otw ifconfig` lists local interfaces. Use `otw ifconfig en0` for one interface or `otw ports` for listening ports and their processes.
+
+Add `--json` to print an array of interfaces or ports. `otw ifconfig en0 --json` prints a single object.
 
 ```js
 import { ifconfig } from 'over-the-wire';

@@ -156,24 +156,49 @@ test('ifconfig lists interfaces and selects one by name in the package and CLI',
   assert.ok(loopback.addresses.some(({ address }) => address === '127.0.0.1' || address === '::1'));
   assert.deepEqual(ifconfig(loopback.name), loopback);
 
-  const all = run('ifconfig');
+  const listing = run('ifconfig');
+  assert.equal(listing.status, 0, listing.stderr);
+  assert.ok(listing.stdout.includes(`${loopback.name}: <`));
+
+  const named = run('ifconfig', loopback.name);
+  assert.equal(named.status, 0, named.stderr);
+  assert.equal(named.stdout.trimEnd(), renderInterfaces(loopback));
+
+  const all = run('ifconfig', '--json');
   assert.equal(all.status, 0, all.stderr);
   assert.deepEqual(JSON.parse(all.stdout).find(iface => iface.name === loopback.name), loopback);
 
-  const one = run('ifconfig', loopback.name);
-  assert.equal(one.status, 0, one.stderr);
-  assert.deepEqual(JSON.parse(one.stdout), loopback);
+  for (const args of [[loopback.name, '--json'], ['--json', loopback.name]]) {
+    const one = run('ifconfig', ...args);
+    assert.equal(one.status, 0, one.stderr);
+    assert.deepEqual(JSON.parse(one.stdout), loopback);
+  }
 });
 
-test('ifconfig colours JSON without changing its text', () => {
-  const iface = { name: 'LAN "2"\\test', mtu: 1500, up: true, mac: null, addresses: ['::1'] };
-  const plain = JSON.stringify(iface, null, 2);
-  const colored = renderInterfaces(iface, { color: true });
+test('ifconfig shows link status, addresses and interfaces without an address', () => {
+  const interfaces = [{
+    name: 'en0', up: true, running: true, mtu: 1500, mac: '02:00:00:00:00:01',
+    addresses: [
+      { family: 'IPv4', address: '192.0.2.1', netmask: '255.255.255.0' },
+      { family: 'IPv6', address: 'fe80::1', cidr: 'fe80::1/64', scopeid: 3 },
+    ],
+  }, {
+    name: 'Ethernet 2', up: false, running: false, mtu: null, mac: null, addresses: [],
+  }];
+  const plain = [
+    'en0: <UP,RUNNING>  mtu 1500',
+    '    ether  02:00:00:00:00:01',
+    '    inet   192.0.2.1  netmask 255.255.255.0',
+    '    inet6  fe80::1/64  scopeid 3',
+    '',
+    'Ethernet 2: <DOWN>',
+  ].join('\n');
+  const colored = renderInterfaces(interfaces, { color: true });
   const paint = paintWith(true);
 
-  assert.equal(renderInterfaces(iface), plain);
-  assert.ok(colored.includes(paint.bold(paint.red(JSON.stringify(iface.name)))));
-  assert.ok(colored.includes(paint.dim('"mtu"') + ': 1500'));
+  assert.equal(renderInterfaces(interfaces), plain);
+  assert.ok(colored.includes(paint.bold(paint.red('en0'))));
+  assert.ok(colored.includes(paint.dim('mtu') + ' 1500'));
   assert.equal(stripVTControlCharacters(colored), plain);
 });
 
@@ -187,9 +212,10 @@ test('ifconfig reports an unknown interface without writing to stdout', () => {
   assert.match(missing.stderr, /Unknown interface: otw-no-such-interface/);
 });
 
-test('ifconfig accepts only an optional interface name', async () => {
+test('ifconfig and ports reject unexpected arguments', async () => {
   await assert.rejects(main(['ifconfig', '-a']), { code: 'EUSAGE' });
   await assert.rejects(main(['ifconfig', 'en0', 'en1']), { code: 'EUSAGE' });
+  await assert.rejects(main(['ports', '--json', 'extra']), { code: 'EUSAGE' });
 });
 
 test('otw ports lists the listeners of this machine', () => {
@@ -197,6 +223,16 @@ test('otw ports lists the listeners of this machine', () => {
 
   assert.equal(listing.status, 0, listing.stderr);
   assert.match(listing.stdout, /^(PROTO\s+ADDRESS\s+PORT\s+PID\s+PROCESS|No open ports found\.)/);
+
+  const json = run('ports', '--json');
+  assert.equal(json.status, 0, json.stderr);
+  const ports = JSON.parse(json.stdout);
+  assert.ok(Array.isArray(ports));
+  for (const port of ports) {
+    assert.ok(['tcp', 'udp'].includes(port.protocol));
+    assert.ok(Number.isInteger(port.port));
+    assert.ok('pid' in port && 'process' in port);
+  }
 });
 
 test('a script run through otw gets wire, the constants, its own arguments and the package', () => {
