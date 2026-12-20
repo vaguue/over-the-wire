@@ -339,6 +339,7 @@ const recipeScript = (directory) => {
 const runRecipe = (directory, port, command, env = {}) => {
   return spawnSync(process.execPath, [
     path.join(PACKAGE_ROOT, 'bin', 'otw.js'),
+    '-f',
     recipeScript(directory),
     `${os.userInfo().username}@${LOOPBACK}:${port}`,
     command,
