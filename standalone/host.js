@@ -114,7 +114,7 @@ const versionOf = (executable) => {
   return asked.status === 0 ? asked.stdout.trim() : null;
 };
 
-const update = async ({ log = console.log, executable = process.execPath, releases = process.env.OVER_THE_WIRE_RELEASES ?? DEFAULT_RELEASES } = {}) => {
+const upgrade = async ({ log = console.log, executable = process.execPath, releases = process.env.OVER_THE_WIRE_RELEASES ?? DEFAULT_RELEASES } = {}) => {
   const url = `${releases.replace(/\/$/, '')}/${releaseAsset()}`;
   const downloaded = `${executable}.download${os.platform() === WINDOWS ? WINDOWS_SUFFIX : ''}`;
 
@@ -141,4 +141,4 @@ const update = async ({ log = console.log, executable = process.execPath, releas
   return true;
 };
 
-export { packageVersion, exposePackage, importScript, update, releaseAsset, replaceExecutable };
+export { packageVersion, exposePackage, importScript, upgrade, releaseAsset, replaceExecutable };
