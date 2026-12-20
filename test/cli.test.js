@@ -13,7 +13,7 @@ import { Wire, ifconfig, protocols } from 'over-the-wire';
 import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
 import { renderInterfaces } from '#lib/cli/ifconfig';
-import { paintWith } from '#lib/cli/style';
+import { paintWith, renderJson } from '#lib/cli/style';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
 import { run as runScriptModule } from 'over-the-wire/scripts';
@@ -198,8 +198,19 @@ test('ifconfig shows link status, addresses and interfaces without an address', 
 
   assert.equal(renderInterfaces(interfaces), plain);
   assert.ok(colored.includes(paint.bold(paint.red('en0'))));
-  assert.ok(colored.includes(paint.dim('mtu') + ' 1500'));
+  assert.ok(colored.includes('mtu 1500'));
   assert.equal(stripVTControlCharacters(colored), plain);
+});
+
+test('ifconfig and ports highlight only JSON numbers in terminals', () => {
+  const data = [{ name: 'en0 "2"', address: '192.0.2.1', port: 443, pid: null, up: true, scopeid: 0 }];
+  const plain = JSON.stringify(data, null, 2);
+  const paint = paintWith(true);
+
+  assert.equal(renderJson(data), plain);
+  assert.equal(renderJson(data, { color: true }), plain
+    .replace('443', paint.yellow('443'))
+    .replace('"scopeid": 0', '"scopeid": ' + paint.yellow('0')));
 });
 
 test('ifconfig reports an unknown interface without writing to stdout', () => {
