@@ -10,3 +10,6 @@ build-standalone
 libnode
 traceroute.pcapng
 build-scripts
+
+misc/dns.js
+otw-test/
