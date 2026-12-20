@@ -3,6 +3,7 @@
 #include "example/Example.h"
 #include "transports/pcap/PcapDevice.h"
 #include "transports/socket/Socket.h"
+#include "transports/tun/Tun.h"
 #include "enums/Enums.h"
 #include "bpf-filter/BpfFilter.h"
 #include "checksums/Checksums.h"
@@ -23,6 +24,7 @@ static Napi::Object Init(Napi::Env env, Napi::Object exports) {
   OverTheWire::Routing::Init(env, exports);
   OverTheWire::Ports::Init(env, exports);
   OverTheWire::Mac::Init(env, exports);
+  OverTheWire::Transports::Tun::Init(env, exports);
   exports.Set("getInterfaces", Napi::Function::New(env, OverTheWire::getInterfaces));
 
   exports.Set("socket", OverTheWire::Transports::Socket::Init(env, Napi::Object::New(env)));
