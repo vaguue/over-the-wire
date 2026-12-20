@@ -22,6 +22,7 @@ otw> r.ipv4.src
 - Packet crafting and parsing
 - Capturing network traffic and sending packets in all formats
 - Parsing and serializing pcap and pcapng file formats
+- Bluetooth
 - Creating custom non-TCP/UDP socket instances
 
 ## System Requirements
