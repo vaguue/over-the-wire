@@ -4,6 +4,7 @@ How to write a script: one file that is a command for `otw`, a function in the s
 import { icmp } from 'over-the-wire';
 
 export const options = {
+  description: 'Measure round-trip time with ICMP echo requests.',
   protocols: ['ipv4'],
   args: {
     target: { required: true },
@@ -59,7 +60,8 @@ reply { sequence: 2, ms: 1.47 }
 
 A script only declares. It never runs itself and imports nothing but the library; running it is the job of `otw`.
 
-- `options`: its settings. `protocols` is what it needs the wire to speak, `supported_os` the systems it runs on (`linux`, `mac`, `windows`).
+- `options.description` is a short sentence about what the script does. For ready-made scripts, `otw scripts` and `.scripts` in the shell show it alongside the usage generated from `options.args`. Use `otw scripts ping` or `.scripts ping` to see how to call one script. The shell lists only scripts that work on its wire.
+- `options.protocols` lists the protocols the wire needs to speak. `options.supported_os` lists the systems the script runs on (`linux`, `mac`, `windows`).
 - `options.args`: the arguments it takes, by name. `{ required: true }` marks one it cannot run without; those are also taken by position, in the order they are declared. `{ default: 4 }` is the value when it is not given. The hooks get them filled in, and without a required one `otw` prints the usage and runs nothing: `Usage: otw -f ping.js <target> [--count 4] [--timeout 1000]`. In a program the run fails with `ping needs target`.
 - `setup(wire, args)`: opens what the script holds and puts it on `this`. Optional.
 - `default(wire, args)`: the program. When it settles, the script is over, so it leaves nothing running behind.

@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { update, forgetScripts, fetchedScripts, listedScripts, installedManifest, isOlderThan, sha256Of } from '#lib/cli/scriptsStore';
+import { renderScripts } from '#lib/cli/scripts';
 import { SCRIPTS_VERSION, Scripts, run } from 'over-the-wire/scripts';
 
 const RELEASES = 'https://releases.test/scripts';
@@ -80,7 +81,7 @@ test('update fetches a newer set, checks every file and the fetched scripts take
   assert.deepEqual(first, { version: NEWER, updated: true });
   assert.deepEqual(logged, [`Scripts ${SCRIPTS_VERSION} -> ${NEWER}: greeting, ping`]);
   assert.equal(installedManifest(directory).version, NEWER);
-  assert.deepEqual(fs.readdirSync(directory).sort(), ['greeting.js', 'ping.js', 'scripts.json']);
+  assert.deepEqual(fs.readdirSync(directory).sort(), ['greeting.js', 'package.json', 'ping.js', 'scripts.json']);
 
   const again = await update({ releases: RELEASES, directory, fetchUrl: releaseOf(), otwVersion: '2.1.0', log: silent });
 
@@ -96,8 +97,11 @@ test('update fetches a newer set, checks every file and the fetched scripts take
 
   const listed = await listedScripts({ directory, otwVersion: '2.1.0' });
 
-  assert.deepEqual(listed.find(({ name }) => name === 'ping'), { name: 'ping', version: NEWER, origin: 'fetched', protocols: [] });
-  assert.deepEqual(listed.find(({ name }) => name === 'dig'), { name: 'dig', version: SCRIPTS_VERSION, origin: 'built in', protocols: ['ipv4'] });
+  assert.equal(listed.ping, scripts.ping);
+  assert.equal(listed.greeting, scripts.greeting);
+  assert.deepEqual(listed.dig.options.protocols, ['ipv4']);
+  assert.match(renderScripts(listed, 'ping'), /No description available\.[\s\S]*Scripts\.ping\(wire\)/);
+  assert.doesNotMatch(renderScripts(listed, 'ping'), /--count/);
 
   forgetScripts({ directory, log: silent });
 
@@ -175,6 +179,43 @@ test('the release of the scripts has every ready-made script with public imports
   }
 });
 
+test('.scripts uses the same scripts as the shell, including fetched replacements', async () => {
+  const directory = emptyStore();
+  const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
+  const env = { ...process.env, OVER_THE_WIRE_HOME: path.dirname(directory) };
+  const files = {
+    'ping.js': `
+      export const options = {
+        description: 'Custom ping.',
+        protocols: ['ipv4'],
+        args: { target: { required: true }, count: { default: 7 } },
+      };
+      export default async function ping() { throw new Error('help ran the script'); }
+    `,
+  };
+
+  await update({ releases: RELEASES, directory, fetchUrl: releaseOf({ files }), log: silent });
+
+  const shell = spawnSync(process.execPath, [command, '-i', 'lo0'], {
+    env, encoding: 'utf8', input: '.scripts\n.scripts ping\n.scripts missing\n.exit\n',
+  });
+
+  assert.equal(shell.status, 0, shell.stderr);
+  assert.match(shell.stdout, /ping\s+Custom ping\.\s+<target> \[--count 7\]/);
+  assert.match(shell.stdout, /otw -s ping <target> \[--count 7\]/);
+  assert.match(shell.stdout, /Scripts\.ping\(wire, \{ target, count: 7 \}\)/);
+  assert.match(shell.stdout, /No such script: missing\. Use \.scripts/);
+  assert.doesNotMatch(shell.stdout, /--count 4|help ran the script/);
+
+  const bluetooth = spawnSync(process.execPath, [command, '-i', 'hci0'], {
+    env, encoding: 'utf8', input: '.scripts\n.scripts ping\n.exit\n',
+  });
+
+  assert.equal(bluetooth.status, 0, bluetooth.stderr);
+  assert.match(bluetooth.stdout, /No scripts available for this wire/);
+  assert.match(bluetooth.stdout, /No such script: ping/);
+});
+
 test('otw update, otw scripts and otw scripts reset work on the store of this user', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'otw-home-'));
   const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
@@ -187,7 +228,16 @@ test('otw update, otw scripts and otw scripts reset work on the store of this us
   const listed = run('scripts');
 
   assert.equal(listed.status, 0, listed.stderr);
-  assert.match(listed.stdout, new RegExp(`^ping\\s+${SCRIPTS_VERSION}\\s+built in\\s+ipv4$`, 'm'));
+  assert.match(listed.stdout, /^ping\s+Measure round-trip time with ICMP echo requests\.\s+<target> \[--count 4\]/m);
+  assert.match(listed.stdout, /\[--network \.\.\.\] \[--timeout 1000\] \[--concurrency \.\.\.\]/);
+  assert.doesNotMatch(listed.stdout, /built in|fetched|No description|\x1b\[/);
+
+  const detail = run('scripts', 'arpScan');
+
+  assert.equal(detail.status, 0, detail.stderr);
+  assert.match(detail.stdout, /otw -s arpScan -- \[--network \.\.\.\]/);
+  assert.match(detail.stdout, /Scripts\.arpScan\(wire, \{ timeout: 1000 \}\)/);
+  assert.doesNotMatch(detail.stdout, /traceroute/);
 
   const unreachable = run('update');
 
@@ -201,5 +251,5 @@ test('otw update, otw scripts and otw scripts reset work on the store of this us
   const unknown = run('scripts', 'explode');
 
   assert.notEqual(unknown.status, 0);
-  assert.match(unknown.stderr, /otw scripts takes update or reset, not explode/);
+  assert.match(unknown.stderr, /No such script: explode/);
 });
