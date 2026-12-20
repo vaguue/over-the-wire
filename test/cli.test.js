@@ -22,7 +22,10 @@ import { active as activeRuns } from '#lib/scripts/runtime';
 const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
 
 const run = (...args) => {
-  return spawnSync(process.execPath, [command, ...args], { encoding: 'utf8' });
+  const env = { ...process.env, NO_COLOR: '1' };
+  delete env.FORCE_COLOR;
+
+  return spawnSync(process.execPath, [command, ...args], { encoding: 'utf8', env });
 };
 
 const recordingHandlers = () => {
