@@ -204,7 +204,8 @@ test('.scripts uses the same scripts as the shell, including fetched replacement
   assert.match(shell.stdout, /ping\s+Custom ping\.\s+<target> \[--count 7\]/);
   assert.match(shell.stdout, /otw -s ping <target> \[--count 7\]/);
   assert.match(shell.stdout, /Scripts\.ping\(wire, \{ target, count: 7 \}\)/);
-  assert.match(shell.stdout, /No such script: missing\. Use \.scripts/);
+  const lastLine = shell.stdout.trimEnd().split('\n').at(-1);
+  assert.match(lastLine, /No such script: missing\. Use \.scripts/);
   assert.doesNotMatch(shell.stdout, /--count 4|help ran the script/);
 
   const bluetooth = spawnSync(process.execPath, [command, '-i', 'hci0'], {
