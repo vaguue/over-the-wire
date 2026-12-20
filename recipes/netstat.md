@@ -18,6 +18,6 @@ for (const { protocol, address, port, pid, process: owner } of ports) {
 }
 ```
 
-The same listing is one command away: `otw ports`, or `.ports` in the shell.
+Run `otw ports` or use `.ports` in the shell for a table. Run `otw ports --json` for the array returned by `system.getOpenPorts()`.
 
 A process is named only when the caller may inspect it. Run it as root to see the owners of every socket: without root Linux lists other users' sockets without a process and macOS leaves them out.

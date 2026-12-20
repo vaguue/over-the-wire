@@ -1,5 +1,6 @@
 set(MAIN_SRC
   "${CMAKE_CURRENT_SOURCE_DIR}/main.cxx"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Interfaces.cxx"
   "${CMAKE_CURRENT_SOURCE_DIR}/toCxx.cxx"
 )
 
