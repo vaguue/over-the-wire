@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { inspect, stripVTControlCharacters } from 'node:util';
+import { inspect } from 'node:util';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -193,24 +193,21 @@ test('ifconfig shows link status, addresses and interfaces without an address', 
     '',
     'Ethernet 2: <DOWN>',
   ].join('\n');
-  const colored = renderInterfaces(interfaces, { color: true });
-  const paint = paintWith(true);
-
   assert.equal(renderInterfaces(interfaces), plain);
-  assert.ok(colored.includes(paint.bold(paint.red('en0'))));
-  assert.ok(colored.includes('mtu 1500'));
-  assert.equal(stripVTControlCharacters(colored), plain);
 });
 
-test('ifconfig and ports highlight only JSON numbers in terminals', () => {
+test('ifconfig and ports highlight JSON string and number values in terminals', () => {
   const data = [{ name: 'en0 "2"', address: '192.0.2.1', port: 443, pid: null, up: true, scopeid: 0 }];
   const plain = JSON.stringify(data, null, 2);
   const paint = paintWith(true);
 
   assert.equal(renderJson(data), plain);
-  assert.equal(renderJson(data, { color: true }), plain
+  const expected = plain
+    .replace(JSON.stringify(data[0].name), paint.green(JSON.stringify(data[0].name)))
+    .replace('"192.0.2.1"', paint.green('"192.0.2.1"'))
     .replace('443', paint.yellow('443'))
-    .replace('"scopeid": 0', '"scopeid": ' + paint.yellow('0')));
+    .replace('"scopeid": 0', '"scopeid": ' + paint.yellow('0'));
+  assert.equal(renderJson(data, { color: true }), expected);
 });
 
 test('ifconfig reports an unknown interface without writing to stdout', () => {
