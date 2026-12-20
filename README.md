@@ -24,6 +24,7 @@ otw> r.ipv4.src
 - Parsing and serializing pcap and pcapng file formats
 - Bluetooth
 - Creating custom non-TCP/UDP socket instances
+- System information like open ports, interfaces, MAC (and macchanger) in a single cross-platform format
 
 ## System Requirements
 - Libpcap/WinPcap/Npcap library installed (if Wireshark is installed on your system, you are good to go)
