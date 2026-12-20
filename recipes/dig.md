@@ -35,3 +35,5 @@ wire.close();
 - The query names only the resolver and the question. The UDP layer goes to port 53 because DNS follows it, and the query asks for recursion. Awaited, it leaves from a random port with a random identifier.
 - `expect()` without a filter waits for the answer to what was sent: a response from the resolver, between the same ports, with the identifier of the query. An ICMP error about the query ends the wait as well, and then there is no DNS layer in the answer.
 - The host has no socket on the source port, so it answers the resolver's reply with an ICMP "port unreachable". That is harmless here.
+
+The same thing ready-made is the script `dig`: `otw -s dig example.com` as a command, the first argument being the same as `name` and the other options given as `--name value`; `Scripts.dig` in the `otw` shell; `import { dig } from 'over-the-wire/scripts'` in a program. `dig(wire, { name: 'example.com' })` gives a [run](./scripts.md), which emits `answer` with the `record` for every record and `done` with `{ name, resolver, rcode, answers, ms }`; `stop()` stops it.
