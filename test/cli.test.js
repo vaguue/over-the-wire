@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { inspect } from 'node:util';
+import { inspect, stripVTControlCharacters } from 'node:util';
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { Wire, ifconfig, protocols } from 'over-the-wire';
 import { main, packageVersion, drawTopology } from '#lib/cli/main';
 import { renderDocs } from '#lib/cli/docs';
+import { renderInterfaces } from '#lib/cli/ifconfig';
+import { paintWith } from '#lib/cli/style';
 import { startRepl } from '#lib/cli/repl';
 import { banner } from '#lib/cli/logo';
 import { run as runScriptModule } from 'over-the-wire/scripts';
@@ -161,6 +163,18 @@ test('ifconfig lists interfaces and selects one by name in the package and CLI',
   const one = run('ifconfig', loopback.name);
   assert.equal(one.status, 0, one.stderr);
   assert.deepEqual(JSON.parse(one.stdout), loopback);
+});
+
+test('ifconfig colours JSON without changing its text', () => {
+  const iface = { name: 'LAN "2"\\test', mtu: 1500, up: true, mac: null, addresses: ['::1'] };
+  const plain = JSON.stringify(iface, null, 2);
+  const colored = renderInterfaces(iface, { color: true });
+  const paint = paintWith(true);
+
+  assert.equal(renderInterfaces(iface), plain);
+  assert.ok(colored.includes(paint.bold(paint.red(JSON.stringify(iface.name)))));
+  assert.ok(colored.includes(paint.dim('"mtu"') + ': 1500'));
+  assert.equal(stripVTControlCharacters(colored), plain);
 });
 
 test('ifconfig reports an unknown interface without writing to stdout', () => {
