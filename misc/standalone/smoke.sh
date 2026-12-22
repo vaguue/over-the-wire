@@ -3,9 +3,11 @@ set -eu
 
 OTW="$1"
 WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
 
 "$OTW" --version
-"$OTW" docs icmp | grep -q "icmp.ECHO_REQUEST"
+"$OTW" docs icmp > "$WORKDIR/docs"
+grep -qF "icmp.ECHO_REQUEST" "$WORKDIR/docs"
 
 cat > "$WORKDIR/script.mjs" <<'SCRIPT'
 import otw, { icmp } from 'over-the-wire';
@@ -22,8 +24,10 @@ export default async function (wire, args) {
 }
 SCRIPT
 
-"$OTW" "$WORKDIR/script.mjs" -- 8.8.8.8 -timeout 1000 | grep "probe of 36 bytes for 8.8.8.8, timeout 1000"
-printf 'dns.PORT\n.exit\n' | "$OTW" | grep -q "53"
+"$OTW" -f "$WORKDIR/script.mjs" -- 8.8.8.8 -timeout 1000 > "$WORKDIR/probe"
+grep -F "probe of 36 bytes for 8.8.8.8, timeout 1000" "$WORKDIR/probe"
 
-rm -rf "$WORKDIR"
+printf 'dns.PORT\n.exit\n' | "$OTW" > "$WORKDIR/shell"
+grep -qF "53" "$WORKDIR/shell"
+
 echo "standalone otw works"

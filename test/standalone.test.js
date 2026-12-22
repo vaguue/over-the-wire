@@ -14,7 +14,8 @@ import { packageVersion } from '#lib/cli/main';
 import otw from '#lib/index';
 
 const PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.resolve('over-the-wire/package.json')));
-const NODE_COMMAND = [process.execPath, path.join(PACKAGE_ROOT, 'bin', 'otw.js')];
+const CLI = path.join(PACKAGE_ROOT, 'bin', 'otw.js');
+const NODE_COMMAND = [process.execPath, CLI];
 const STANDALONE = process.env.OVER_THE_WIRE_STANDALONE ?? path.join(PACKAGE_ROOT, 'build-standalone', 'cmake', 'otw');
 const SYSTEM = { darwin: 'macos', linux: 'linux' }[os.platform()];
 const ASSET = `otw-${SYSTEM}-${os.arch()}`;
@@ -211,6 +212,14 @@ test('the prompt names the interface and its address', async () => {
 
 test('through Node.js: a default export gets the wire and the arguments', async () => {
   await runsScriptsWithADefaultExport(NODE_COMMAND);
+});
+
+test('the standalone smoke script works with the current CLI', { skip: SYSTEM === undefined }, async () => {
+  const smoke = path.join(PACKAGE_ROOT, 'misc', 'standalone', 'smoke.sh');
+  const result = await runCommand(['sh'], [smoke, CLI]);
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /standalone otw works/);
 });
 
 test('through Node.js: upgrade points at npm', async () => {
