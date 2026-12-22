@@ -140,34 +140,30 @@ jobs:
         run: ls
         shell: bash
 
-      - name: Upload
+      - name: Upload addon
         if: runner.os != 'Linux'
-        uses: actions/github-script@v2
+        uses: actions/github-script@v8
         env:
           RELEASE_ID: ${{ needs.draft_release.outputs.release_id }}
-        with:
-          github-token: ${{secrets.GITHUB_TOKEN}}
+        with: &upload-addon
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const release_id = process.env.RELEASE_ID;
+            const fs = require('node:fs/promises');
+            const files = await fs.readdir('prebuilds');
+            const archives = files.filter(file => file.startsWith('over-the-wire-') && file.endsWith('.tar.gz'));
 
-            console.log('[*] Environment', process.versions);
-            console.log('[*] Release ID', release_id);
-
-            const fs = require('fs').promises;
-
-            const { repo: { owner, repo }, sha } = context;
-            console.log({ owner, repo, sha });
-
-            for (let file of await fs.readdir('prebuilds')) {
-              console.log('uploading', file);
-
-              await github.repos.uploadReleaseAsset({
-                owner, repo,
-                release_id,
-                name: file,
-                data: await fs.readFile(`./prebuilds/${file}`)
-              });
+            if (archives.length !== 1) {
+              throw new Error(`Expected one addon archive in prebuilds, found ${archives.length}`);
             }
+
+            const [name] = archives;
+            console.log('uploading', name);
+            await github.rest.repos.uploadReleaseAsset({
+              ...context.repo,
+              release_id: process.env.RELEASE_ID,
+              name,
+              data: await fs.readFile(`prebuilds/${name}`),
+            });
 
   linux:
     needs: [draft_release]
@@ -190,33 +186,11 @@ jobs:
           docker buildx build -f ${{ matrix.dockerfile }} . --output prebuilds
           ls prebuilds
 
-      - name: Upload
-        uses: actions/github-script@v2
+      - name: Upload addon
+        uses: actions/github-script@v8
         env:
           RELEASE_ID: ${{ needs.draft_release.outputs.release_id }}
-        with:
-          github-token: ${{secrets.GITHUB_TOKEN}}
-          script: |
-            const release_id = process.env.RELEASE_ID;
-
-            console.log('[*] Environment', process.versions);
-            console.log('[*] Release ID', release_id);
-
-            const fs = require('fs').promises;
-
-            const { repo: { owner, repo }, sha } = context;
-            console.log({ owner, repo, sha });
-
-            for (let file of await fs.readdir('prebuilds')) {
-              console.log('uploading', file);
-
-              await github.repos.uploadReleaseAsset({
-                owner, repo,
-                release_id,
-                name: file,
-                data: await fs.readFile(`./prebuilds/${file}`)
-              });
-            }
+        with: *upload-addon
 
   standalone_linux:
     needs: [draft_release]
@@ -248,27 +222,26 @@ jobs:
       - name: ls
         run: ls -la standalone-release
 
-      - name: Upload
-        uses: actions/github-script@v2
+      - &upload-standalone
+        name: Upload standalone binary
+        uses: actions/github-script@v8
         env:
           RELEASE_ID: ${{ needs.draft_release.outputs.release_id }}
         with:
-          github-token: ${{secrets.GITHUB_TOKEN}}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const release_id = process.env.RELEASE_ID;
-            const fs = require('fs').promises;
-            const { repo: { owner, repo } } = context;
+            const fs = require('node:fs/promises');
+            const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform];
+            const extension = process.platform === 'win32' ? '.exe' : '';
+            const name = `otw-${platform}-${process.arch}${extension}`;
 
-            for (let file of await fs.readdir('standalone-release')) {
-              console.log('uploading', file);
-
-              await github.repos.uploadReleaseAsset({
-                owner, repo,
-                release_id,
-                name: file,
-                data: await fs.readFile(`./standalone-release/${file}`)
-              });
-            }
+            console.log('uploading', name);
+            await github.rest.repos.uploadReleaseAsset({
+              ...context.repo,
+              release_id: process.env.RELEASE_ID,
+              name,
+              data: await fs.readFile(`standalone-release/${name}`),
+            });
 
   standalone_macos:
     needs: [draft_release]
@@ -310,27 +283,7 @@ jobs:
           cp build-standalone/cmake/otw "standalone-release/otw-macos-$(node -p process.arch)"
         shell: bash
 
-      - name: Upload
-        uses: actions/github-script@v2
-        env:
-          RELEASE_ID: ${{ needs.draft_release.outputs.release_id }}
-        with:
-          github-token: ${{secrets.GITHUB_TOKEN}}
-          script: |
-            const release_id = process.env.RELEASE_ID;
-            const fs = require('fs').promises;
-            const { repo: { owner, repo } } = context;
-
-            for (let file of await fs.readdir('standalone-release')) {
-              console.log('uploading', file);
-
-              await github.repos.uploadReleaseAsset({
-                owner, repo,
-                release_id,
-                name: file,
-                data: await fs.readFile(`./standalone-release/${file}`)
-              });
-            }
+      - *upload-standalone
 
   standalone_windows:
     needs: [draft_release]
@@ -403,24 +356,4 @@ jobs:
         run: sh misc/standalone/smoke.sh standalone-release/otw-windows-x64.exe
         shell: bash
 
-      - name: Upload
-        uses: actions/github-script@v2
-        env:
-          RELEASE_ID: ${{ needs.draft_release.outputs.release_id }}
-        with:
-          github-token: ${{secrets.GITHUB_TOKEN}}
-          script: |
-            const release_id = process.env.RELEASE_ID;
-            const fs = require('fs').promises;
-            const { repo: { owner, repo } } = context;
-
-            for (let file of await fs.readdir('standalone-release')) {
-              console.log('uploading', file);
-
-              await github.repos.uploadReleaseAsset({
-                owner, repo,
-                release_id,
-                name: file,
-                data: await fs.readFile(`./standalone-release/${file}`)
-              });
-            }
+      - *upload-standalone
