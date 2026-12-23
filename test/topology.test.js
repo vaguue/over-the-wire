@@ -6,6 +6,7 @@ import { once } from 'node:events';
 
 import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, BluetoothWire } from '#lib/index';
 import { discovery, Run } from 'over-the-wire/scripts';
+import { options as discoveryOptions } from '#lib/scripts/discovery';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 const H4 = { linktype: LinkLayerType.LINKTYPE_BLUETOOTH_HCI_H4, name: 'hci0' };
@@ -429,6 +430,12 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   const answers = [];
 
   const running = discovery(wire, { timeout: 100 });
+
+  for (const [event, fields] of Object.entries(discoveryOptions.events)) {
+    running.on(event, (message) => {
+      assert.deepEqual(Object.keys(message).sort(), ['event', ...fields].sort());
+    });
+  }
 
   running.on('answer', ({ record }) => {
     answers.push(`${record.type} ${record.name}`);

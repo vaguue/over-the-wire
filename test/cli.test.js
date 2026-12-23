@@ -178,6 +178,27 @@ test('ifconfig lists interfaces and selects one by name in the package and CLI',
   }
 });
 
+test('.ifconfig lists interfaces, selects one and keeps the REPL open after errors', () => {
+  const loopback = ifconfig().find(iface => iface.internal);
+  const input = [
+    '.ifconfig',
+    '.ifconfig otw-no-such-interface',
+    '.ifconfig --json',
+    `.ifconfig ${loopback.name}`,
+    '.exit',
+  ].join('\n');
+
+  const shell = spawnSync(process.execPath, [command, '-i', loopback.name], {
+    encoding: 'utf8',
+    input: `${input}\n`,
+  });
+
+  assert.equal(shell.status, 0, shell.stderr);
+  assert.equal(shell.stdout.split(renderInterfaces(loopback)).length - 1, 2);
+  assert.match(shell.stdout, /Unknown interface: otw-no-such-interface/);
+  assert.match(shell.stdout, /Unknown interface: --json/);
+});
+
 test('ifconfig shows link status, addresses and interfaces without an address', () => {
   const interfaces = [{
     name: 'en0', up: true, running: true, mtu: 1500, mac: '02:00:00:00:00:01',
@@ -504,6 +525,7 @@ test('the shell settles what is typed before printing it', async () => {
   assert.ok(text.includes('settled: 53'));
   assert.ok(text.includes("'lo0'"));
   assert.equal(typeof server.commands.docs.action, 'function');
+  assert.equal(typeof server.commands.ifconfig.action, 'function');
   assert.equal(typeof server.commands.ports.action, 'function');
 
   Wire.defaults.iface = null;
