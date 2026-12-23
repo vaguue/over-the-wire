@@ -22,7 +22,10 @@ import { active as activeRuns } from '#lib/scripts/runtime';
 const command = fileURLToPath(import.meta.resolve('over-the-wire/package.json')).replace('package.json', path.join('bin', 'otw.js'));
 
 const run = (...args) => {
-  return spawnSync(process.execPath, [command, ...args], { encoding: 'utf8' });
+  const env = { ...process.env, NO_COLOR: '1' };
+  delete env.FORCE_COLOR;
+
+  return spawnSync(process.execPath, [command, ...args], { encoding: 'utf8', env });
 };
 
 const recordingHandlers = () => {
@@ -173,6 +176,27 @@ test('ifconfig lists interfaces and selects one by name in the package and CLI',
     assert.equal(one.status, 0, one.stderr);
     assert.deepEqual(JSON.parse(one.stdout), loopback);
   }
+});
+
+test('.ifconfig lists interfaces, selects one and keeps the REPL open after errors', () => {
+  const loopback = ifconfig().find(iface => iface.internal);
+  const input = [
+    '.ifconfig',
+    '.ifconfig otw-no-such-interface',
+    '.ifconfig --json',
+    `.ifconfig ${loopback.name}`,
+    '.exit',
+  ].join('\n');
+
+  const shell = spawnSync(process.execPath, [command, '-i', loopback.name], {
+    encoding: 'utf8',
+    input: `${input}\n`,
+  });
+
+  assert.equal(shell.status, 0, shell.stderr);
+  assert.equal(shell.stdout.split(renderInterfaces(loopback)).length - 1, 2);
+  assert.match(shell.stdout, /Unknown interface: otw-no-such-interface/);
+  assert.match(shell.stdout, /Unknown interface: --json/);
 });
 
 test('ifconfig shows link status, addresses and interfaces without an address', () => {
@@ -501,6 +525,7 @@ test('the shell settles what is typed before printing it', async () => {
   assert.ok(text.includes('settled: 53'));
   assert.ok(text.includes("'lo0'"));
   assert.equal(typeof server.commands.docs.action, 'function');
+  assert.equal(typeof server.commands.ifconfig.action, 'function');
   assert.equal(typeof server.commands.ports.action, 'function');
 
   Wire.defaults.iface = null;

@@ -1,6 +1,6 @@
 {
   "name": "over-the-wire",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Network inspection library for Node",
   "type": "module",
   "main": "lib/index.js",
@@ -23,6 +23,7 @@
   "author": "Seva D. <sabrinarempel7@gmail.com>",
   "scripts": {
     "install": "node scripts/install.js",
+    "prepare": "husky",
     "rebuild-debug": "cross-env CMAKE_POLICY_VERSION_MINIMUM=3.5 cmake-js compile -D",
     "build-debug": "cross-env CMAKE_POLICY_VERSION_MINIMUM=3.5 cmake-js build -D",
     "rebuild": "cross-env CMAKE_POLICY_VERSION_MINIMUM=3.5 cmake-js compile",
@@ -78,6 +79,7 @@
     "clean-jsdoc-theme": "^4.3.0",
     "cross-env": "^10.1.0",
     "esbuild": "^0.28.2",
+    "husky": "^9.1.7",
     "jsdoc": "^4.0.4"
   }
 }

@@ -67,5 +67,3 @@ if (($userPath -split ';') -notcontains $installDir) {
   [Environment]::SetEnvironmentVariable('Path', (($userPath.TrimEnd(';'), $installDir) -join ';').TrimStart(';'), 'User')
   Write-Host "[*] $installDir is added to the PATH of this user. Open a new terminal to use otw"
 }
-
-Write-Host '[*] Capturing and sending packets needs Npcap (https://npcap.com) and an elevated terminal'

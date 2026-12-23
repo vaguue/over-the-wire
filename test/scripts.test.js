@@ -167,10 +167,14 @@ const fakeNetwork = () => {
   return { devices, wire: otw({ system }) };
 };
 
-const heardFrom = async (running) => {
+const heardFrom = async (running, script = catalogue[running.name]) => {
   const heard = { done: null };
 
   for await (const { event, ...values } of running) {
+    if (script.options.events) {
+      assert.deepEqual(Object.keys(values).sort(), [...script.options.events[event]].sort(), `${running.name}.${event}`);
+    }
+
     if (event === 'done') {
       heard.done = values;
     }
@@ -299,6 +303,12 @@ test('dig asks a resolver and reports every record of the answer', async () => {
   wire.close();
 });
 
+test('every built-in script declares its summary fields', () => {
+  for (const [name, script] of Object.entries(catalogue)) {
+    assert.ok(Array.isArray(script.options.events?.done), name);
+  }
+});
+
 test('the script of the recipe on writing scripts runs as it is written', async () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const recipe = fs.readFileSync(path.join(here, '..', 'recipes', 'scripts.md'), 'utf8');
@@ -312,7 +322,8 @@ test('the script of the recipe on writing scripts runs as it is written', async 
   });
 
   const { wire, devices } = fakeNetwork();
-  const { reply: replies, done } = await heardFrom(run(script, wire, { target: FAR_HOST, count: 2, timeout: 100 }));
+  const running = run(script, wire, { target: FAR_HOST, count: 2, timeout: 100 });
+  const { reply: replies, done } = await heardFrom(running, script);
 
   assert.deepEqual(replies.map(({ sequence }) => sequence), [1, 2]);
   assert.deepEqual(done, { target: FAR_HOST, transmitted: 2, received: 2 });

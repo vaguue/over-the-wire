@@ -101,7 +101,7 @@ test('update fetches a newer set, checks every file and the fetched scripts take
   assert.equal(listed.greeting, scripts.greeting);
   assert.deepEqual(listed.dig.options.protocols, ['ipv4']);
   assert.match(renderScripts(listed, 'ping'), /No description available\.[\s\S]*Scripts\.ping\(wire\)/);
-  assert.doesNotMatch(renderScripts(listed, 'ping'), /--count/);
+  assert.doesNotMatch(renderScripts(listed, 'ping'), /--count|Events|run\.on/);
 
   forgetScripts({ directory, log: silent });
 
@@ -189,6 +189,10 @@ test('.scripts uses the same scripts as the shell, including fetched replacement
         description: 'Custom ping.',
         protocols: ['ipv4'],
         args: { target: { required: true }, count: { default: 7 } },
+        events: {
+          sample: ['delay'],
+          done: ['total'],
+        },
       };
       export default async function ping() { throw new Error('help ran the script'); }
     `,
@@ -204,8 +208,12 @@ test('.scripts uses the same scripts as the shell, including fetched replacement
   assert.match(shell.stdout, /ping\s+Custom ping\.\s+<target> \[--count 7\]/);
   assert.match(shell.stdout, /otw -s ping <target> \[--count 7\]/);
   assert.match(shell.stdout, /Scripts\.ping\(wire, \{ target, count: 7 \}\)/);
-  assert.match(shell.stdout, /No such script: missing\. Use \.scripts/);
-  assert.doesNotMatch(shell.stdout, /--count 4|help ran the script/);
+  assert.match(shell.stdout, /run\.on\('sample', console\.log\)/);
+  assert.match(shell.stdout, /sample\s+\{ event, delay \}/);
+  assert.match(shell.stdout, /done\s+\{ event, total \}/);
+  const lastLine = shell.stdout.trimEnd().split('\n').at(-1);
+  assert.match(lastLine, /No such script: missing\. Use \.scripts/);
+  assert.doesNotMatch(shell.stdout, /--count 4|help ran the script|timeToLive/);
 
   const bluetooth = spawnSync(process.execPath, [command, '-i', 'hci0'], {
     env, encoding: 'utf8', input: '.scripts\n.scripts ping\n.exit\n',
@@ -237,6 +245,10 @@ test('otw update, otw scripts and otw scripts reset work on the store of this us
   assert.equal(detail.status, 0, detail.stderr);
   assert.match(detail.stdout, /otw -s arpScan -- \[--network \.\.\.\]/);
   assert.match(detail.stdout, /Scripts\.arpScan\(wire, \{ timeout: 1000 \}\)/);
+  assert.match(detail.stdout, /host\s+\{ event, address, mac \}/);
+  assert.match(detail.stdout, /done\s+\{ event, hosts \}/);
+  assert.match(detail.stdout, /error\s+The error thrown by the script/);
+  assert.match(detail.stdout, /end\s+No arguments/);
   assert.doesNotMatch(detail.stdout, /traceroute/);
 
   const unreachable = run('update');

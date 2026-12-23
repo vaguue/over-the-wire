@@ -49,5 +49,3 @@ case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;
   *) echo "[*] $INSTALL_DIR is not in PATH. Add it: export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
 esac
-
-echo "[*] Capturing and sending packets needs the privileges tcpdump needs: run otw with sudo for that"

@@ -6,6 +6,7 @@ import { once } from 'node:events';
 
 import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, BluetoothWire } from '#lib/index';
 import { discovery, Run } from 'over-the-wire/scripts';
+import { options as discoveryOptions } from '#lib/scripts/discovery';
 
 const ETHERNET = { linktype: 1, name: 'en0' };
 const H4 = { linktype: LinkLayerType.LINKTYPE_BLUETOOTH_HCI_H4, name: 'hci0' };
@@ -119,6 +120,8 @@ test('who is on a network: hosts by hardware address, the router by what it forw
   const toRouter = picture.links.find(({ from, to }) => [from, to].includes(laptop.id) && [from, to].includes(router.id));
   const toPrinter = picture.links.find(({ from, to }) => [from, to].includes(laptop.id) && [from, to].includes(printer.id));
 
+  assert.equal(toRouter.kind, 'factual');
+  assert.equal(toRouter.evidence, 'traffic');
   assert.equal(toRouter.label, LAPTOP.address);
   assert.equal(toRouter.packets, REMOTES.length * 2 + 1);
   assert.equal(toPrinter.packets, 2);
@@ -261,10 +264,7 @@ test('a host that never exchanges a frame with the router is still tied to it, b
 
   const drawing = network.render({ columns: 100 });
 
-  assert.ok(drawing.includes('inferred, it asked for the router over ARP'));
-  assert.ok(drawing.includes('inferred, heard on the same link'));
-  assert.ok(drawing.includes('factual, frames between the two'));
-  assert.ok(drawing.includes('⠤⠤⠤⠤ factual: seen between the two   ⠄⠠ ⠄ inferred: concluded from what each one said'));
+  assert.match(drawing, /^⠤⠤⠤⠤ factual   ⠄⠠ ⠄ inferred$/m);
 });
 
 test('a topology is a stream to pipe a capture into, and is computed from a capture file or any list of packets', async () => {
@@ -430,6 +430,12 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   const answers = [];
 
   const running = discovery(wire, { timeout: 100 });
+
+  for (const [event, fields] of Object.entries(discoveryOptions.events)) {
+    running.on(event, (message) => {
+      assert.deepEqual(Object.keys(message).sort(), ['event', ...fields].sort());
+    });
+  }
 
   running.on('answer', ({ record }) => {
     answers.push(`${record.type} ${record.name}`);
