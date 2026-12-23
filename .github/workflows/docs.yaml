@@ -12,15 +12,15 @@ permissions:
 
 jobs:
   docs:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+    outputs:
+      artifact_name: ${{ env.PAGES_ARTIFACT }}
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v3
+      uses: actions/checkout@v6
 
     - name: Install libpcap on Ubuntu
       run: |
@@ -28,7 +28,7 @@ jobs:
         sudo apt-get install -y libpcap-dev
 
     - name: Set up Node.js
-      uses: actions/setup-node@v3
+      uses: actions/setup-node@v6
       with:
         node-version: '18'
 
@@ -51,7 +51,19 @@ jobs:
     - name: Upload artifact
       uses: actions/upload-pages-artifact@v4
       with:
+        name: ${{ env.PAGES_ARTIFACT }}
         path: './docs'
+
+  deploy:
+    needs: docs
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
     - name: Deploy to GitHub Pages
       id: deployment
       uses: actions/deploy-pages@v4
+      with:
+        artifact_name: ${{ needs.docs.outputs.artifact_name }}
