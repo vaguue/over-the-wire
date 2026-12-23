@@ -5,7 +5,7 @@
 
 # Over-the-wire [![GitHub license](https://img.shields.io/github/license/vaguue/over-the-wire?style=flat)](https://github.com/vaguue/over-the-wire/blob/main/LICENSE) [![npm](https://img.shields.io/npm/v/over-the-wire)](https://www.npmjs.com/package/over-the-wire) ![Development Status](https://img.shields.io/badge/status-in_development-orange)
 
-<a href="https://asciinema.org/a/s0ZkJFsy7IE3RLeI" target="_blank"><img src="https://asciinema.org/a/s0ZkJFsy7IE3RLeI.svg" /></a>
+<a href="https://asciinema.org/a/s0ZkJFsy7IE3RLeI"><img src="https://asciinema.org/a/s0ZkJFsy7IE3RLeI.svg?v=2" width="800" /></a>
 
 ```bash
 $ sudo otw
