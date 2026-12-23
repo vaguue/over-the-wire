@@ -5,8 +5,6 @@
 
 # Over-the-wire [![GitHub license](https://img.shields.io/github/license/vaguue/over-the-wire?style=flat)](https://github.com/vaguue/over-the-wire/blob/main/LICENSE) [![npm](https://img.shields.io/npm/v/over-the-wire)](https://www.npmjs.com/package/over-the-wire) ![Development Status](https://img.shields.io/badge/status-ready-blue)
 
-<p align="center"><img src="assets/demo.gif" width="1000" alt="otw demo"></p>
-
 ```bash
 $ sudo otw
 otw> p = wire.p.ipv4({ dst: 'google.com' }).icmp()
@@ -26,6 +24,8 @@ otw> r.ipv4.src
 - Creating custom non-TCP/UDP socket instances
 - System information like open ports, interfaces, MAC (and macchanger) in a single cross-platform format
 - Cool REPL
+
+<p align="center"><img src="assets/demo.gif" width="1000" alt="otw demo"></p>
 
 ## System Requirements
 - Libpcap/WinPcap/Npcap library installed (if Wireshark is installed on your system, you are good to go)
