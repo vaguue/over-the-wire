@@ -69,6 +69,7 @@ Familiar tools rewritten as short scripts, and a few everyday tasks. They live i
 - [`macchanger`](./recipes/mac-changer.md)
 - [Bluetooth Low Energy devices advertising nearby](./recipes/bluetooth-advertisers.md)
 - [Read a characteristic of a Bluetooth Low Energy device (`gatttool`)](./recipes/bluetooth-gatt.md)
+- [`ssh`: run a command on a server](./recipes/ssh.md)
 - [Who is on the network: a picture in the terminal](./recipes/topology.md)
 - [Did my handshake get an answer?](./recipes/handshake-answered.md)
 - [Send a packet and wait for the reply](./recipes/send-and-wait.md)
