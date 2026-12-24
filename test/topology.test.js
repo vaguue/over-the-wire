@@ -4,7 +4,7 @@ import { Duplex, PassThrough, Readable } from 'node:stream';
 import { inspect } from 'node:util';
 import { once } from 'node:events';
 
-import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, BluetoothWire } from '#lib/index';
+import otw, { Packet, Topology, topology, LinkLayerType, arp, dhcp, dns, mdns, nbns, ssdp, llmnr, BluetoothWire } from '#lib/index';
 import { discovery, Run } from 'over-the-wire/scripts';
 import { options as discoveryOptions } from '#lib/scripts/discovery';
 
@@ -15,6 +15,7 @@ const LAPTOP = { mac: '5c:e9:1e:9d:fc:40', address: '192.168.1.36' };
 const ROUTER = { mac: '84:aa:9c:af:3f:71', address: '192.168.1.1' };
 const PRINTER = { mac: '00:1b:a9:11:22:33', address: '192.168.1.50' };
 const TV = { mac: '38:8c:ef:33:e2:be', address: '192.168.1.226' };
+const DESKTOP = { mac: 'aa:bb:cc:00:11:22', address: '192.168.1.30' };
 
 const hex = (text) => {
   return Buffer.from(text.replace(/\s+/g, ''), 'hex');
@@ -389,7 +390,14 @@ const networkWithAPrinter = () => {
     _read() {}
 
     _write(query, encoding, written) {
-      const [question] = seen(query).layers.MDNS.questions;
+      const message = seen(query).layers.MDNS;
+
+      if (message === undefined) {
+        written();
+        return;
+      }
+
+      const [question] = message.questions;
       const records = ANSWERS[`${question.type} ${question.name}`];
 
       this.questions.push(`${question.type} ${question.name}`);
@@ -429,7 +437,7 @@ test('discovery is a script: it asks the network over Multicast DNS for the type
   const wire = otw({ topology: true, system });
   const answers = [];
 
-  const running = discovery(wire, { timeout: 100 });
+  const running = discovery(wire, { timeout: 100, over: 'mdns' });
 
   for (const [event, fields] of Object.entries(discoveryOptions.events)) {
     running.on(event, (message) => {
@@ -509,4 +517,176 @@ test('a script that is stopped lets go of what it holds, and a failure reaches w
   const [heard] = await once(failing, 'error');
 
   assert.equal(heard.code, 'ENODEV');
+});
+
+const networkWithWindowsAndATelevision = () => {
+  const devices = [];
+  const RENDERER = 'urn:schemas-upnp-org:device:MediaRenderer:1';
+  const DESCRIPTION = `http://${TV.address}:9197/dmr`;
+
+  const STATUS = {
+    names: [
+      { name: 'DESKTOP-1', suffix: nbns.SUFFIX_WORKSTATION },
+      { name: 'WORKGROUP', suffix: nbns.SUFFIX_WORKSTATION, group: true },
+      { name: 'DESKTOP-1', suffix: nbns.SUFFIX_FILE_SERVER },
+    ],
+    hardwareAddress: DESKTOP.mac,
+  };
+
+  const answerOf = (host, asker) => {
+    return frame(host, LAPTOP).ipv4({ src: host.address, dst: LAPTOP.address }).udp({ src: asker.dst, dst: asker.src });
+  };
+
+  class DeviceOnThatNetwork extends Duplex {
+    constructor(options) {
+      super({ objectMode: true });
+      this.options = options;
+    }
+
+    _read() {}
+
+    _write(query, encoding, written) {
+      const { IPv4: network, UDP: datagram, NBNS: status, SSDP: search, LLMNR: lookup } = seen(query).layers;
+
+      if (status !== undefined && network.dst === DESKTOP.address) {
+        this.push(seen(answerOf(DESKTOP, datagram).nbns({ id: status.id, qr: 1, answers: [{ name: nbns.ANY_NAME, type: nbns.TYPE_NBSTAT, rdata: STATUS }] })));
+      }
+
+      if (search !== undefined && search.headers.st === ssdp.SEARCH_ALL) {
+        this.push(seen(answerOf(TV, datagram).ssdp({ status: ssdp.STATUS_OK, headers: { st: RENDERER, usn: `uuid:1::${RENDERER}`, location: DESCRIPTION, server: 'SHP, UPnP/1.0' } })));
+      }
+
+      if (lookup !== undefined && lookup.questions[0].name === `30.1.168.192.in-addr.arpa`) {
+        this.push(seen(answerOf(DESKTOP, datagram).llmnr({ id: lookup.id, qr: 1, questions: lookup.questions, answers: [{ name: lookup.questions[0].name, type: llmnr.TYPE_PTR, rdata: 'desktop-1' }] })));
+      }
+
+      written();
+    }
+  }
+
+  const system = {
+    platform: 'darwin',
+    async getRoutingTable() {
+      return { en0: [{ destination: 'default', gateway: ROUTER.address, prefixLength: 0, family: 'AF_INET', flags: ['U', 'G'], metric: 0 }] };
+    },
+    async getArpTable() {
+      return {
+        en0: [
+          { ipAddr: ROUTER.address, hwAddr: ROUTER.mac },
+          { ipAddr: DESKTOP.address, hwAddr: DESKTOP.mac },
+          { ipAddr: '224.0.0.251', hwAddr: '01:00:5e:00:00:fb' },
+          { ipAddr: '192.168.1.99', hwAddr: '(incomplete)' },
+        ],
+      };
+    },
+    networkInterfaces() {
+      return { en0: [{ address: LAPTOP.address, family: 'IPv4', mac: LAPTOP.mac, internal: false }] };
+    },
+    async provokeNeighbourDiscovery() {},
+    openDevice(options) {
+      const device = new DeviceOnThatNetwork(options);
+      devices.push(device);
+      return device;
+    },
+  };
+
+  return { devices, system, DESCRIPTION };
+};
+
+test('discovery asks over NetBIOS, SSDP and LLMNR too: every neighbour for its names, the link for its UPnP devices', async () => {
+  const { devices, system, DESCRIPTION } = networkWithWindowsAndATelevision();
+  const wire = otw({ topology: true, system });
+  const questions = [];
+  const answers = [];
+
+  const running = discovery(wire, { timeout: 100, over: ['netbios', 'ssdp', 'llmnr'] });
+
+  for (const [event, fields] of Object.entries(discoveryOptions.events)) {
+    running.on(event, (message) => {
+      assert.deepEqual(Object.keys(message).sort(), ['event', ...fields].sort());
+    });
+  }
+
+  running.on('question', ({ protocol, to, name }) => {
+    questions.push(`${protocol} ${to} ${name}`);
+  });
+
+  running.on('answer', ({ protocol, from }) => {
+    answers.push(`${protocol} ${from}`);
+  });
+
+  const [{ asked, answered }] = await once(running, 'done');
+  await once(running, 'end');
+
+  assert.equal(devices[0].options.filter, '((((udp and udp port 137) or (udp and udp port 1900))) or (udp and udp port 5355))');
+
+  assert.deepEqual(questions.sort(), [
+    `llmnr ${llmnr.ADDRESS_IPV4} 1.1.168.192.in-addr.arpa`,
+    `llmnr ${llmnr.ADDRESS_IPV4} 226.1.168.192.in-addr.arpa`,
+    `llmnr ${llmnr.ADDRESS_IPV4} 30.1.168.192.in-addr.arpa`,
+    `netbios ${ROUTER.address} *`,
+    `netbios ${TV.address} *`,
+    `netbios ${DESKTOP.address} *`,
+    `ssdp ${ssdp.ADDRESS_IPV4} ${ssdp.SEARCH_ALL}`,
+  ].sort());
+
+  assert.deepEqual(answers.sort(), [`llmnr ${DESKTOP.address}`, `netbios ${DESKTOP.address}`, `ssdp ${TV.address}`]);
+  assert.equal(asked, 7);
+  assert.equal(answered, 3);
+
+  const picture = wire.topology.picture();
+  const desktop = deviceAt(picture, DESKTOP.mac);
+  const television = deviceAt(picture, TV.mac);
+
+  assert.deepEqual(desktop.names, ['DESKTOP-1']);
+  assert.deepEqual(desktop.addresses, [DESKTOP.address]);
+  assert.deepEqual(desktop.roles, ['file server']);
+  assert.equal(desktop.details.workgroup, 'WORKGROUP');
+  assert.deepEqual(desktop.said, { netbios: ['DESKTOP-1<00>', 'WORKGROUP<00> group', 'DESKTOP-1<20>'], llmnr: ['desktop-1'] });
+
+  assert.equal(television.kind, 'media');
+  assert.deepEqual(television.addresses, [TV.address]);
+  assert.deepEqual(television.said, { ssdp: ['MediaRenderer', 'server SHP, UPnP/1.0', `description ${DESCRIPTION}`] });
+
+  const listed = wire.topology.render({ columns: 100 });
+
+  assert.ok(listed.includes('  netbios  DESKTOP-1<00>, WORKGROUP<00> group, DESKTOP-1<20>'));
+  assert.ok(listed.includes('  llmnr  desktop-1'));
+  assert.ok(listed.includes(`  ssdp  MediaRenderer, server SHP, UPnP/1.0, description ${DESCRIPTION}`));
+
+  const [refused] = await once(discovery(otw({ system }), { over: 'mdns,bonjour' }), 'error');
+
+  assert.equal(refused.code, 'EARGUMENT');
+  assert.equal(refused.message, 'discovery asks over mdns, netbios, ssdp, llmnr: bonjour is not one of them');
+});
+
+test('an answer is the word of the one who sent it: a node status that names another hardware address, and anything a router carries, tell nothing', () => {
+  const network = topology();
+  const elsewhere = { mac: ROUTER.mac, address: '10.0.0.7' };
+
+  for (const remote of REMOTES) {
+    network.observe(fromTheInternet(LAPTOP, remote));
+  }
+
+  network.observe(seen(frame(elsewhere, LAPTOP).ipv4({ src: elsewhere.address, dst: LAPTOP.address }).udp({ src: llmnr.PORT, dst: 50000 }).llmnr({
+    qr: 1,
+    answers: [{ name: 'far-away', type: llmnr.TYPE_A, rdata: elsewhere.address }],
+  })));
+
+  network.observe(seen(frame(PRINTER, LAPTOP).ipv4({ src: PRINTER.address, dst: LAPTOP.address }).udp({ src: nbns.PORT, dst: 50000 }).nbns({
+    qr: 1,
+    answers: [{ name: nbns.ANY_NAME, type: nbns.TYPE_NBSTAT, rdata: { names: [{ name: 'SOMEBODY-ELSE', suffix: nbns.SUFFIX_WORKSTATION }], hardwareAddress: DESKTOP.mac } }],
+  })));
+
+  network.observe(seen(frame(TV, LAPTOP).ipv4({ src: TV.address, dst: LAPTOP.address }).udp({ src: nbns.PORT, dst: 50000 }).nbns({
+    qr: 1,
+    answers: [{ name: nbns.ANY_NAME, type: nbns.TYPE_NBSTAT, rdata: { names: [{ name: 'SAMBA', suffix: nbns.SUFFIX_WORKSTATION }] } }],
+  })));
+
+  const picture = network.picture();
+
+  assert.deepEqual(deviceAt(picture, ROUTER.mac).names, []);
+  assert.deepEqual(deviceAt(picture, ROUTER.mac).said, {});
+  assert.deepEqual(deviceAt(picture, PRINTER.mac).names, []);
+  assert.deepEqual(deviceAt(picture, TV.mac).names, ['SAMBA']);
 });
