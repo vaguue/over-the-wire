@@ -359,7 +359,7 @@ test('the shell offers only the scripts its wire can run, wrapped by the same ru
   const { wire } = fakeNetwork();
 
   assert.deepEqual(Object.keys(overBluetooth.globals.Scripts), []);
-  assert.deepEqual(Object.keys(overEthernet.globals.Scripts).sort(), ['arpScan', 'arping', 'dig', 'discovery', 'ping', 'synScan', 'traceroute']);
+  assert.deepEqual(Object.keys(overEthernet.globals.Scripts).sort(), ['arpScan', 'arping', 'dig', 'discovery', 'ping', 'synScan', 'traceroute', 'tun2socks']);
 
   const { done } = await heardFrom(overEthernet.globals.Scripts.ping(wire, { target: FAR_HOST, count: 1, timeout: 100 }));
 
